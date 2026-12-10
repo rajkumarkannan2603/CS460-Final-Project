@@ -4869,32 +4869,86 @@
     var q = $('quality'); if (q) q.addEventListener('change', function () { applyQuality(q.value); });
     var cam = $('camera-mode'); if (cam) cam.addEventListener('change', function () { state.cameraMode = cam.value; });
 
+    var fullscreenListeners = [];
     function getFullscreenEl() {
-      return document.fullscreenElement || document.webkitFullscreenElement || null;
+      return document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement || null;
     }
-    function syncFullscreenButton() {
+    function isFullscreen() {
+      return !!getFullscreenEl();
+    }
+    function syncFullscreenUI() {
+      var active = isFullscreen();
       var btn = $('btn-fullscreen');
-      if (btn) btn.textContent = getFullscreenEl() ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
+      if (btn) {
+        btn.textContent = active ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      var toggle = $('set-fullscreen');
+      if (toggle) {
+        toggle.checked = active;
+        toggle.setAttribute('aria-checked', active ? 'true' : 'false');
+      }
     }
+    function setFullscreen(enable) {
+      var active = isFullscreen();
+      var want = !!enable;
+      if (want === active) {
+        syncFullscreenUI();
+        return;
+      }
+      try {
+        var req = null;
+        if (want) {
+          // Target documentElement (root) so menus, settings, garages & race views stay fullscreen together
+          var rootEl = document.documentElement;
+          if (rootEl.requestFullscreen) req = rootEl.requestFullscreen();
+          else if (rootEl.webkitRequestFullscreen) req = rootEl.webkitRequestFullscreen();
+          else if (rootEl.mozRequestFullScreen) req = rootEl.mozRequestFullScreen();
+          else if (rootEl.msRequestFullscreen) req = rootEl.msRequestFullscreen();
+        } else {
+          if (document.exitFullscreen) req = document.exitFullscreen();
+          else if (document.webkitExitFullscreen) req = document.webkitExitFullscreen();
+          else if (document.mozCancelFullScreen) req = document.mozCancelFullScreen();
+          else if (document.msExitFullscreen) req = document.msExitFullscreen();
+        }
+        if (req && typeof req.catch === 'function') {
+          req.catch(function () { syncFullscreenUI(); });
+        }
+      } catch (err) {
+        syncFullscreenUI();
+      }
+    }
+    function toggleFullscreen() {
+      setFullscreen(!isFullscreen());
+    }
+    function onFullscreenChange(cb) {
+      if (typeof cb === 'function' && fullscreenListeners.indexOf(cb) === -1) {
+        fullscreenListeners.push(cb);
+      }
+    }
+
     var fs = $('btn-fullscreen');
     if (fs) fs.addEventListener('click', function () {
-      var cur = getFullscreenEl();
-      if (cur) {
-        if (document.exitFullscreen) document.exitFullscreen();
-        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-      } else {
-        // Target documentElement (root) so menus, overlays & race views stay visible and clickable
-        var rootEl = document.documentElement;
-        if (rootEl.requestFullscreen) rootEl.requestFullscreen();
-        else if (rootEl.webkitRequestFullscreen) rootEl.webkitRequestFullscreen();
-      }
+      if (window.RaceAudio) window.RaceAudio.playClick();
+      toggleFullscreen();
     });
-    ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (ev) {
+
+    // Single authoritative fullscreenchange listener (syncs Pause button, Settings toggle, canvas & menus)
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (ev) {
       document.addEventListener(ev, function () {
-        syncFullscreenButton();
-        setTimeout(onResize, 60);
+        var active = isFullscreen();
+        syncFullscreenUI();
+        requestAnimationFrame(function () {
+          onResize();
+          for (var i = 0; i < fullscreenListeners.length; i++) fullscreenListeners[i](active);
+        });
+        setTimeout(function () {
+          onResize();
+          for (var j = 0; j < fullscreenListeners.length; j++) fullscreenListeners[j](active);
+        }, 80);
       });
     });
+    syncFullscreenUI();
 
     window.F1Race = {
       start: startRace,
@@ -4914,6 +4968,11 @@
       applyEnvironmentMap: applyEnvironmentMap,
       getTracks: function () { return TRACKS; },
       getTrackPreviewPoints: getTrackPreviewPoints,
+      isFullscreen: isFullscreen,
+      setFullscreen: setFullscreen,
+      toggleFullscreen: toggleFullscreen,
+      syncFullscreenUI: syncFullscreenUI,
+      onFullscreenChange: onFullscreenChange,
       onResize: onResize,
       getPerfStats: function () {
         return {

@@ -1020,6 +1020,19 @@
       });
     }
 
+    var fsToggle = $('set-fullscreen');
+    if (fsToggle) {
+      if (window.F1Race && window.F1Race.syncFullscreenUI) {
+        window.F1Race.syncFullscreenUI();
+      }
+      fsToggle.addEventListener('change', function () {
+        playClick();
+        if (window.F1Race && window.F1Race.setFullscreen) {
+          window.F1Race.setFullscreen(fsToggle.checked);
+        }
+      });
+    }
+
     var setCam = $('set-camera');
     var raceCam = $('camera-mode');
     if (setCam) {
@@ -1106,14 +1119,13 @@
       resizeCarPreview();
       resizeDriverPreview();
     });
-    ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (ev) {
-      document.addEventListener(ev, function () {
-        setTimeout(function () {
-          resizeCarPreview();
-          resizeDriverPreview();
-        }, 60);
+    // Register showroom resize hook with the single unified fullscreenchange handler in threejs-race.js
+    if (window.F1Race && window.F1Race.onFullscreenChange) {
+      window.F1Race.onFullscreenChange(function () {
+        resizeCarPreview();
+        resizeDriverPreview();
       });
-    });
+    }
   }
 
   document.addEventListener('DOMContentLoaded', function () {

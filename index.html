@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>F1 Grand Prix — 3D Racing Game</title>
-  <link rel="stylesheet" href="css/style.css?v=3">
+  <link rel="stylesheet" href="css/style.css?v=4">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js?v=2"></script>
 </head>
 
@@ -294,6 +294,13 @@
         </div>
         <div class="setting-row">
           <div>
+            <label for="set-fullscreen">Fullscreen Mode</label>
+            <p class="hint">Expand menus, garage &amp; racing view to full screen (Esc to exit)</p>
+          </div>
+          <input class="toggle" id="set-fullscreen" type="checkbox" role="switch" aria-label="Toggle Fullscreen Mode">
+        </div>
+        <div class="setting-row">
+          <div>
             <label for="set-vol-music">Background Music Volume (<span id="set-vol-music-val">70%</span>)</label>
             <p class="hint">Menu and racing soundtrack level</p>
           </div>
@@ -476,11 +483,11 @@
     </div>
   </section>
 
-  <script src="js/race-storage.js?v=3"></script>
-  <script src="js/race-audio.js?v=3"></script>
-  <script src="js/natural-environment.js?v=3"></script>
-  <script src="js/threejs-race.js?v=3"></script>
-  <script src="js/menu-ui.js?v=3"></script>
+  <script src="js/race-storage.js?v=4"></script>
+  <script src="js/race-audio.js?v=4"></script>
+  <script src="js/natural-environment.js?v=4"></script>
+  <script src="js/threejs-race.js?v=4"></script>
+  <script src="js/menu-ui.js?v=4"></script>
 </body>
 
 </html>

@@ -37,6 +37,24 @@ html:-webkit-full-screen {
   overflow: hidden;
 }
 
+html:fullscreen body,
+html:-webkit-full-screen body {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  background: var(--dark);
+  overflow: hidden;
+}
+
+html:fullscreen .screen,
+html:-webkit-full-screen .screen {
+  width: 100%;
+  height: 100%;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
 /* ---------- Screen Transitions ---------- */
 .screen {
   position: fixed;
@@ -923,10 +941,45 @@ html:-webkit-full-screen {
 }
 
 .toggle {
-  width: 22px;
-  height: 22px;
-  accent-color: var(--red);
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 48px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
   cursor: pointer;
+  transition: background .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.toggle::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #d5dce6;
+  transition: transform .2s ease, background .2s ease;
+}
+
+.toggle:checked {
+  background: var(--red);
+  border-color: var(--red);
+  box-shadow: 0 0 12px rgba(225, 6, 0, .38);
+}
+
+.toggle:checked::before {
+  transform: translateX(22px);
+  background: #ffffff;
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
 }
 
 /* ---------- Buttons & Inputs ---------- */
