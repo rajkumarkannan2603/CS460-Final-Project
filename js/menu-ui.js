@@ -57,9 +57,10 @@
   var previewScene = null;
   var previewCamera = null;
   var previewRenderer = null;
+  var previewTurntable = null;
   var previewCarGroup = null;
   var previewAngle = 0.65;
-  var previewPitch = 2.05;
+  var previewPitch = 1.95;
   var previewDragging = false;
   var previewLastX = 0;
   var previewLastY = 0;
@@ -68,8 +69,11 @@
   var drvScene = null;
   var drvCamera = null;
   var drvRenderer = null;
+  var drvTurntable = null;
   var drvGroup = null;
-  var drvAngle = 0.4;
+  var drvAngle = 0.35;
+  var drvDragging = false;
+  var drvLastX = 0;
 
   function $(id) { return document.getElementById(id); }
   function toCssHex(num) { return '#' + ('000000' + (Number(num) || 0).toString(16)).slice(-6); }
@@ -230,69 +234,200 @@
   }
 
   // ---------- Studio-Lit 3D Car Showroom ----------
+  function makeTurntableTexture() {
+    var S = 512, C = S / 2;
+    var cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    var ctx = cv.getContext('2d');
+
+    var grad = ctx.createRadialGradient(C, C, 24, C, C, C);
+    grad.addColorStop(0.0, '#1e2432');
+    grad.addColorStop(0.68, '#141924');
+    grad.addColorStop(0.92, '#1b2230');
+    grad.addColorStop(1.0, '#0f131c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, S, S);
+
+    // Subtle radial brushed metallic rings
+    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    ctx.lineWidth = 1.5;
+    for (var r = 44; r < 244; r += 20) {
+      ctx.beginPath(); ctx.arc(C, C, r, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Precision motorsport degree ticks around outer perimeter
+    for (var i = 0; i < 72; i++) {
+      var a = (i / 72) * Math.PI * 2;
+      var major = (i % 6 === 0);
+      var r0 = major ? 218 : 228;
+      var r1 = 240;
+      ctx.strokeStyle = major ? 'rgba(225, 6, 0, 0.72)' : 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = major ? 2.5 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0);
+      ctx.lineTo(C + Math.cos(a) * r1, C + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
+    // Subtle centerline alignment stripes
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.10)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(C, 36); ctx.lineTo(C, S - 36);
+    ctx.moveTo(36, C); ctx.lineTo(S - 36, C);
+    ctx.stroke();
+
+    var tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+  }
+
+  function applyShowroomStudioEnv(targetScene, targetRenderer) {
+    if (!targetScene || !targetRenderer || typeof THREE.PMREMGenerator === 'undefined') return;
+    var pmrem = new THREE.PMREMGenerator(targetRenderer);
+    var envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0b101b);
+
+    // Overhead automotive softbox light-bars (produce sleek linear reflections on clearcoat paint & visor)
+    var softboxMat = new THREE.MeshBasicMaterial({ color: 0xfffaf0 });
+    var warmStripMat = new THREE.MeshBasicMaterial({ color: 0xffe4c4 });
+    var coolStripMat = new THREE.MeshBasicMaterial({ color: 0x93c5fd });
+
+    var overhead = new THREE.Mesh(new THREE.PlaneGeometry(14, 5), softboxMat);
+    overhead.position.set(0, 9, 0);
+    overhead.rotation.x = Math.PI / 2;
+    envScene.add(overhead);
+
+    var sideL = new THREE.Mesh(new THREE.PlaneGeometry(12, 2.2), warmStripMat);
+    sideL.position.set(-10, 4.2, 2);
+    sideL.rotation.y = Math.PI / 2;
+    envScene.add(sideL);
+
+    var sideR = new THREE.Mesh(new THREE.PlaneGeometry(12, 2.2), coolStripMat);
+    sideR.position.set(10, 4.2, -2);
+    sideR.rotation.y = -Math.PI / 2;
+    envScene.add(sideR);
+
+    var rearRing = new THREE.Mesh(new THREE.PlaneGeometry(10, 1.4), new THREE.MeshBasicMaterial({ color: 0xfca5a5 }));
+    rearRing.position.set(0, 2.8, -11);
+    envScene.add(rearRing);
+
+    targetScene.environment = pmrem.fromScene(envScene, 0.035).texture;
+    envScene.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    pmrem.dispose();
+  }
+
   function initCarPreview() {
     var canvas = $('car-preview-canvas');
     if (!canvas || typeof THREE === 'undefined') return;
     if (previewRenderer) return;
 
     previewScene = new THREE.Scene();
-    previewScene.background = new THREE.Color(0x0a0e17);
+    previewScene.background = new THREE.Color(0x0b0f18);
+    previewScene.fog = new THREE.FogExp2(0x0b0f18, 0.048);
 
-    previewCamera = new THREE.PerspectiveCamera(40, canvas.clientWidth / Math.max(1, canvas.clientHeight), 0.1, 100);
-    previewCamera.position.set(0, previewPitch, 6.2);
-    previewCamera.lookAt(0, 0.45, 0);
+    previewCamera = new THREE.PerspectiveCamera(38, canvas.clientWidth / Math.max(1, canvas.clientHeight), 0.1, 100);
+    previewCamera.position.set(0, previewPitch, 6.1);
+    previewCamera.lookAt(0, 0.48, 0);
 
     previewRenderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
     previewRenderer.shadowMap.enabled = true;
     previewRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
     previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
     previewRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    previewRenderer.toneMappingExposure = 1.22;
+    previewRenderer.toneMappingExposure = 1.14;
 
-    if (window.F1Race && window.F1Race.applyEnvironmentMap) {
-      window.F1Race.applyEnvironmentMap(previewScene, previewRenderer);
-    }
+    applyShowroomStudioEnv(previewScene, previewRenderer);
 
-    // Studio showroom lighting (overhead key + cool rim + warm side fill)
-    previewScene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.9));
-    var key = new THREE.DirectionalLight(0xfff8eb, 2.0);
-    key.position.set(4, 8, 5);
+    // 4-point automotive photography studio lighting
+    previewScene.add(new THREE.HemisphereLight(0xdbeafe, 0x161c28, 0.78));
+
+    var key = new THREE.DirectionalLight(0xfff6e8, 2.25);
+    key.position.set(4.5, 8.5, 5.0);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = -4.2; key.shadow.camera.right = 4.2;
+    key.shadow.camera.top = 4.2; key.shadow.camera.bottom = -4.2;
+    key.shadow.camera.near = 1; key.shadow.camera.far = 22;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
     previewScene.add(key);
 
-    var rimRed = new THREE.DirectionalLight(0xff2a1f, 1.0);
-    rimRed.position.set(-5, 3, -4);
-    previewScene.add(rimRed);
+    var fill = new THREE.DirectionalLight(0xfef0dc, 0.78);
+    fill.position.set(-5.5, 4.0, 4.5);
+    previewScene.add(fill);
 
-    var rimCyan = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimCyan.position.set(5, 2.5, -5);
-    previewScene.add(rimCyan);
+    var rimCool = new THREE.DirectionalLight(0x7cc4fa, 1.15);
+    rimCool.position.set(5.2, 3.2, -5.5);
+    previewScene.add(rimCool);
 
-    // Showroom turntable & neon edge rings
-    var disc = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.0, 3.25, 0.18, 40),
-      new THREE.MeshStandardMaterial({ color: 0x141923, metalness: 0.55, roughness: 0.3 })
+    var rimCrimson = new THREE.DirectionalLight(0xe10600, 0.60);
+    rimCrimson.position.set(-5.2, 2.4, -4.8);
+    previewScene.add(rimCrimson);
+
+    // Subtle overhead studio light-bar prop above the display platform
+    var studioBar = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.08, 1.2),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
     );
-    disc.position.y = -0.09;
-    disc.receiveShadow = true;
-    previewScene.add(disc);
+    studioBar.position.set(0, 4.8, 0);
+    previewScene.add(studioBar);
 
-    var ringOuter = new THREE.Mesh(
-      new THREE.RingGeometry(2.86, 2.98, 40),
-      new THREE.MeshBasicMaterial({ color: 0xe10600, side: THREE.DoubleSide })
+    // Matte dark studio cyclorama floor
+    var studioFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, 36),
+      new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.78, metalness: 0.22 })
     );
-    ringOuter.rotation.x = -Math.PI / 2;
-    ringOuter.position.y = 0.01;
-    previewScene.add(ringOuter);
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.position.y = -0.22;
+    studioFloor.receiveShadow = true;
+    previewScene.add(studioFloor);
 
-    var ringInner = new THREE.Mesh(
-      new THREE.RingGeometry(2.05, 2.1, 40),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+    // Static outer beveled pedestal base & glowing motorsport ring
+    var pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.32, 3.60, 0.14, 56),
+      new THREE.MeshStandardMaterial({ color: 0x101520, metalness: 0.65, roughness: 0.32 })
     );
-    ringInner.rotation.x = -Math.PI / 2;
-    ringInner.position.y = 0.01;
-    previewScene.add(ringInner);
+    pedestal.position.y = -0.15;
+    pedestal.receiveShadow = true;
+    previewScene.add(pedestal);
+
+    var outerGlowRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.34, 0.028, 10, 64),
+      new THREE.MeshBasicMaterial({ color: 0xe10600 })
+    );
+    outerGlowRing.rotation.x = Math.PI / 2;
+    outerGlowRing.position.y = -0.075;
+    previewScene.add(outerGlowRing);
+
+    // Rotating display platform group (turntable deck + car rotate smoothly together)
+    previewTurntable = new THREE.Group();
+    previewScene.add(previewTurntable);
+
+    var turntableTex = makeTurntableTexture();
+    var deckSideMat = new THREE.MeshStandardMaterial({ color: 0x2a3344, metalness: 0.78, roughness: 0.26 });
+    var deckTopMat = new THREE.MeshStandardMaterial({
+      map: turntableTex, metalness: 0.42, roughness: 0.34, envMapIntensity: 0.9
+    });
+    var deck = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.16, 3.22, 0.12, 56),
+      [deckSideMat, deckTopMat, deckSideMat]
+    );
+    deck.position.y = -0.06;
+    deck.receiveShadow = true;
+    previewTurntable.add(deck);
+
+    var innerAccent = new THREE.Mesh(
+      new THREE.RingGeometry(2.12, 2.16, 56),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+    );
+    innerAccent.rotation.x = -Math.PI / 2;
+    innerAccent.position.y = 0.003;
+    previewTurntable.add(innerAccent);
 
     refreshPreviewCar();
 
@@ -305,7 +440,7 @@
     canvas.addEventListener('pointermove', function (e) {
       if (!previewDragging) return;
       previewAngle += (e.clientX - previewLastX) * 0.012;
-      previewPitch = Math.max(1.0, Math.min(3.8, previewPitch + (e.clientY - previewLastY) * 0.012));
+      previewPitch = Math.max(0.95, Math.min(3.7, previewPitch + (e.clientY - previewLastY) * 0.012));
       previewLastX = e.clientX;
       previewLastY = e.clientY;
     });
@@ -316,10 +451,10 @@
     (function loop() {
       requestAnimationFrame(loop);
       if (activeScreen !== 'screen-cars') return;
-      if (!previewDragging) previewAngle += 0.01;
-      if (previewCarGroup) previewCarGroup.rotation.y = previewAngle;
+      if (!previewDragging) previewAngle += 0.0075;
+      if (previewTurntable) previewTurntable.rotation.y = previewAngle;
       previewCamera.position.y = previewPitch;
-      previewCamera.lookAt(0, 0.45, 0);
+      previewCamera.lookAt(0, 0.48, 0);
       previewRenderer.render(previewScene, previewCamera);
     })();
   }
@@ -336,11 +471,15 @@
 
   function refreshPreviewCar() {
     if (!previewScene || !window.F1Race || !window.F1Race.buildCar) return;
-    if (previewCarGroup) previewScene.remove(previewCarGroup);
-    var built = window.F1Race.buildCar(prefs.car);
+    var host = previewTurntable || previewScene;
+    if (previewCarGroup) {
+      if (window.F1Race.disposeGroupResources) window.F1Race.disposeGroupResources(previewCarGroup);
+      host.remove(previewCarGroup);
+    }
+    var showCfg = Object.assign({}, prefs.car, { inShowroom: true });
+    var built = window.F1Race.buildCar(showCfg);
     previewCarGroup = built.group;
-    previewCarGroup.rotation.y = previewAngle;
-    previewScene.add(previewCarGroup);
+    host.add(previewCarGroup);
   }
 
   function applyCarCustomization() {
@@ -449,44 +588,129 @@
     if (drvRenderer) return;
 
     drvScene = new THREE.Scene();
-    drvScene.background = new THREE.Color(0x0a0e17);
+    drvScene.background = new THREE.Color(0x0b0f18);
+    drvScene.fog = new THREE.FogExp2(0x0b0f18, 0.065);
 
-    drvCamera = new THREE.PerspectiveCamera(40, canvas.clientWidth / Math.max(1, canvas.clientHeight), 0.1, 100);
-    drvCamera.position.set(0, 1.3, 3.6);
-    drvCamera.lookAt(0, 0.72, 0);
+    drvCamera = new THREE.PerspectiveCamera(35, canvas.clientWidth / Math.max(1, canvas.clientHeight), 0.1, 100);
+    drvCamera.position.set(0, 1.32, 3.35);
+    drvCamera.lookAt(0, 0.96, 0);
 
     drvRenderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
     drvRenderer.shadowMap.enabled = true;
+    drvRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
     drvRenderer.outputColorSpace = THREE.SRGBColorSpace;
     drvRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    drvRenderer.toneMappingExposure = 1.2;
+    drvRenderer.toneMappingExposure = 1.14;
 
-    if (window.F1Race && window.F1Race.applyEnvironmentMap) {
-      window.F1Race.applyEnvironmentMap(drvScene, drvRenderer);
-    }
+    applyShowroomStudioEnv(drvScene, drvRenderer);
 
-    drvScene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.95));
-    var key = new THREE.DirectionalLight(0xfff8eb, 1.9);
-    key.position.set(3, 6, 4); key.castShadow = true;
+    // 4-point portrait studio lighting for helmet clearcoat, visor & matte Nomex suit
+    drvScene.add(new THREE.HemisphereLight(0xdbeafe, 0x161c28, 0.80));
+
+    var key = new THREE.DirectionalLight(0xfff6e8, 2.15);
+    key.position.set(2.8, 5.5, 4.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -2.2; key.shadow.camera.right = 2.2;
+    key.shadow.camera.top = 2.5; key.shadow.camera.bottom = -1.5;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
     drvScene.add(key);
-    var rim = new THREE.DirectionalLight(0xe10600, 1.0);
-    rim.position.set(-4, 2, -3);
-    drvScene.add(rim);
 
-    var podium = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.25, 1.4, 0.16, 32),
-      new THREE.MeshStandardMaterial({ color: 0x141923, metalness: 0.55, roughness: 0.3 })
+    var fill = new THREE.DirectionalLight(0xfef0dc, 0.72);
+    fill.position.set(-3.4, 2.6, 3.2);
+    drvScene.add(fill);
+
+    var rimCool = new THREE.DirectionalLight(0x7cc4fa, 1.10);
+    rimCool.position.set(3.6, 2.4, -3.5);
+    drvScene.add(rimCool);
+
+    var rimCrimson = new THREE.DirectionalLight(0xe10600, 0.72);
+    rimCrimson.position.set(-3.8, 1.8, -3.0);
+    drvScene.add(rimCrimson);
+
+    // Studio floor & static beveled pedestal base
+    var studioFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.78, metalness: 0.22 })
     );
-    podium.position.y = -0.08; podium.receiveShadow = true;
-    drvScene.add(podium);
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.position.y = -0.18;
+    studioFloor.receiveShadow = true;
+    drvScene.add(studioFloor);
+
+    var pedBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.30, 1.46, 0.12, 48),
+      new THREE.MeshStandardMaterial({ color: 0x101520, metalness: 0.65, roughness: 0.34 })
+    );
+    pedBase.position.y = -0.12;
+    pedBase.receiveShadow = true;
+    drvScene.add(pedBase);
+
+    var pedRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.31, 0.018, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xe10600 })
+    );
+    pedRing.rotation.x = Math.PI / 2;
+    pedRing.position.y = -0.06;
+    drvScene.add(pedRing);
+
+    // Rotating turntable deck + stylized driver avatar
+    drvTurntable = new THREE.Group();
+    drvScene.add(drvTurntable);
+
+    var deckSide = new THREE.MeshStandardMaterial({ color: 0x2a3344, metalness: 0.78, roughness: 0.26 });
+    var deckTop = new THREE.MeshStandardMaterial({
+      map: makeTurntableTexture(), metalness: 0.40, roughness: 0.36, envMapIntensity: 0.85
+    });
+    var podium = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.22, 1.26, 0.09, 48),
+      [deckSide, deckTop, deckSide]
+    );
+    podium.position.y = -0.045;
+    podium.receiveShadow = true;
+    drvTurntable.add(podium);
 
     refreshDriverPreview();
+
+    canvas.addEventListener('pointerdown', function (e) {
+      drvDragging = true;
+      drvLastX = e.clientX;
+      canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!drvDragging) return;
+      drvAngle += (e.clientX - drvLastX) * 0.014;
+      drvLastX = e.clientX;
+    });
+    ['pointerup', 'pointercancel'].forEach(function (ev) {
+      canvas.addEventListener(ev, function () { drvDragging = false; });
+    });
 
     (function loop() {
       requestAnimationFrame(loop);
       if (activeScreen !== 'screen-player') return;
-      drvAngle += 0.012;
-      if (drvGroup) drvGroup.rotation.y = drvAngle;
+      var t = performance.now() * 0.001;
+      if (!drvDragging) drvAngle += 0.0065;
+      if (drvTurntable) drvTurntable.rotation.y = drvAngle;
+
+      // Subtle lightweight idle animation: breathing, natural head scan & relaxed arm sway
+      if (drvGroup && drvGroup.userData && drvGroup.userData.anim) {
+        var an = drvGroup.userData.anim;
+        var breath = Math.sin(t * 2.1);
+        if (an.upperBody) {
+          an.upperBody.position.y = 0.28 + breath * 0.012;
+          an.upperBody.scale.y = 1.0 + breath * 0.010;
+        }
+        if (an.headPivot) {
+          an.headPivot.rotation.y = Math.sin(t * 0.85) * 0.16;
+          an.headPivot.rotation.x = Math.sin(t * 1.4 + 0.5) * 0.045;
+          an.headPivot.rotation.z = Math.cos(t * 0.7) * 0.035;
+        }
+        if (an.armL) an.armL.rotation.z = -0.16 - breath * 0.022;
+        if (an.armR) an.armR.rotation.z = 0.16 + breath * 0.022;
+      }
+
       drvRenderer.render(drvScene, drvCamera);
     })();
   }
@@ -503,15 +727,18 @@
 
   function refreshDriverPreview() {
     if (!drvScene || !window.F1Race || !window.F1Race.buildDriverAvatar) return;
-    if (drvGroup) drvScene.remove(drvGroup);
+    var host = drvTurntable || drvScene;
+    if (drvGroup) {
+      if (window.F1Race.disposeGroupResources) window.F1Race.disposeGroupResources(drvGroup);
+      host.remove(drvGroup);
+    }
     drvGroup = window.F1Race.buildDriverAvatar(
       prefs.driver.avatar,
       prefs.car.helmet,
       prefs.car.primary,
       prefs.driver.number
     );
-    drvGroup.rotation.y = drvAngle;
-    drvScene.add(drvGroup);
+    host.add(drvGroup);
   }
 
   function applyDriverProfile() {

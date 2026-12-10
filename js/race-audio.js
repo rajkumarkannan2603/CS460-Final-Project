@@ -25,8 +25,11 @@
   var crowdGain = null;
   var crowdFilter1 = null;
   var crowdFilter2 = null;
+  var crowdFilter3 = null;
+  var crowdClapGain = null;
   var crowdLevel = 0;
   var crowdBoost = 0;
+  var lastCheerAt = 0;
 
   var volMusic = 0.70;
   var volEngine = 0.75;
@@ -137,24 +140,35 @@
       windFilter.connect(windGain);
       windGain.connect(envBus);
 
-      // Stadium crowd cheering
+      // Layered stadium crowd cheering (warm low roar + vocal mid-formant + soft applause shimmer)
       crowdFilter1 = ctx.createBiquadFilter();
       crowdFilter1.type = 'bandpass';
-      crowdFilter1.frequency.value = 680;
-      crowdFilter1.Q.value = 1.6;
+      crowdFilter1.frequency.value = 540;
+      crowdFilter1.Q.value = 1.4;
 
       crowdFilter2 = ctx.createBiquadFilter();
       crowdFilter2.type = 'bandpass';
-      crowdFilter2.frequency.value = 1380;
-      crowdFilter2.Q.value = 2.2;
+      crowdFilter2.frequency.value = 1180;
+      crowdFilter2.Q.value = 2.0;
+
+      crowdFilter3 = ctx.createBiquadFilter();
+      crowdFilter3.type = 'bandpass';
+      crowdFilter3.frequency.value = 2350;
+      crowdFilter3.Q.value = 1.8;
+
+      crowdClapGain = ctx.createGain();
+      crowdClapGain.gain.value = 0.28;
 
       crowdGain = ctx.createGain();
       crowdGain.gain.value = 0.0;
 
       noise.connect(crowdFilter1);
       noise.connect(crowdFilter2);
+      noise.connect(crowdFilter3);
       crowdFilter1.connect(crowdGain);
       crowdFilter2.connect(crowdGain);
+      crowdFilter3.connect(crowdClapGain);
+      crowdClapGain.connect(crowdGain);
       crowdGain.connect(envBus);
 
       noise.start();
@@ -296,13 +310,18 @@
       windGain.gain.setTargetAtTime(muted ? 0 : windAmount, now, 0.08);
     }
 
-    // Distance-based stadium crowd cheering
+    // Synchronized distance-based & event-driven stadium crowd cheering
     if (crowdGain) {
-      crowdBoost = Math.max(0, crowdBoost - 0.008);
-      var effCrowd = Math.max(crowdLevel, crowdBoost);
-      var wave = 0.88 + 0.12 * Math.sin(now * 3.4);
-      crowdGain.gain.setTargetAtTime(muted ? 0 : effCrowd * 0.24 * wave, now, 0.14);
-      crowdFilter1.frequency.setTargetAtTime(620 + effCrowd * 260, now, 0.15);
+      crowdBoost = Math.max(0, crowdBoost - 0.0065);
+      var effCrowd = Math.min(1, Math.max(crowdLevel, crowdBoost));
+      // Organic non-repetitive crowd swell combining 3 incommensurate modulations
+      var wave = 0.86 + 0.08 * Math.sin(now * 2.7) + 0.06 * Math.sin(now * 4.3 + 1.1);
+      var clapMod = 0.22 + effCrowd * 0.24 * (0.65 + 0.35 * Math.sin(now * 9.2));
+      var targetVol = muted ? 0 : Math.min(0.24, effCrowd * 0.22 * wave);
+      crowdGain.gain.setTargetAtTime(targetVol, now, 0.16);
+      crowdFilter1.frequency.setTargetAtTime(520 + effCrowd * 240, now, 0.16);
+      crowdFilter2.frequency.setTargetAtTime(1120 + effCrowd * 340, now, 0.16);
+      if (crowdClapGain) crowdClapGain.gain.setTargetAtTime(clapMod, now, 0.12);
     }
   }
 
@@ -419,6 +438,15 @@
     crowdLevel = Math.max(0, Math.min(1, Number(level) || 0));
   }
 
+  function triggerCrowdCheer(strength) {
+    if (!ensureContext() || muted) return;
+    var nowMs = performance.now();
+    if (nowMs - lastCheerAt < 1100) return;
+    lastCheerAt = nowMs;
+    var s = Math.max(0.25, Math.min(1.0, Number(strength) || 0.75));
+    crowdBoost = Math.max(crowdBoost, s);
+  }
+
   function setMuted(nextMuted) {
     muted = !!nextMuted;
     if (masterGain && ctx) {
@@ -444,6 +472,7 @@
     playCollision: playCollision,
     playCelebration: playCelebration,
     setCrowdLevel: setCrowdLevel,
+    triggerCrowdCheer: triggerCrowdCheer,
     setMuted: setMuted,
     toggleMute: toggleMute,
     isMuted: isMuted,
