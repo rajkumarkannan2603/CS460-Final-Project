@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>F1 AR — AR.js + A-Frame (Hiro Marker)</title>
+<!-- A-Frame + AR.js: browser-based augmented reality. -->
+<script src="https://aframe.io/releases/1.4.0/aframe.min.js"></script>
+<script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  .help { position: fixed; left: 10px; top: 10px; z-index: 10; background: rgba(0,0,0,.75); color: #fff;
+    padding: 10px 12px; border-radius: 10px; font-size: 14px; line-height: 1.5; max-width: 320px; }
+  .help a { color: #7dd3fc; }
+</style>
+</head>
+<body>
+<div class="help">
+  <b>F1 AR — AR.js + A-Frame</b><br>
+  Point your camera at the <b>Hiro marker</b> to see the F1 car.
+  Marker: <a href="https://raw.githubusercontent.com/AR-js-org/AR.js/master/data/images/hiro.png" target="_blank" rel="noopener">hiro.png (print / show on another screen)</a><br>
+  <a href="../index.html">Back to the game</a>
+</div>
+
+<!-- AR scene: embedded, webcam source, Hiro marker preset. -->
+<a-scene embedded arjs="sourceType: webcam; debugUIEnabled: false; detectionMode: mono_and_matrix; matrixCodeType: 3x3;">
+  <a-marker preset="hiro">
+    <!-- F1 car built from A-Frame primitives, rotating on the marker -->
+    <a-entity id="f1car" position="0 0.3 0" rotation="0 0 0" animation="property: rotation; to: 0 360 0; loop: true; dur: 9000">
+      <a-box position="0 0.35 0" width="1" height="0.34" depth="3.4" color="#e10600"></a-box>
+      <a-box position="0 0.3 2.05" width="0.42" height="0.2" depth="1.1" color="#e10600"></a-box>
+      <a-box position="0 0.28 2.45" width="1.9" height="0.08" depth="0.45" color="#111318"></a-box>
+      <a-box position="0 0.65 -1.65" width="1.7" height="0.5" depth="0.12" color="#111318"></a-box>
+      <a-sphere position="0 0.62 0.25" radius="0.19" color="#ffffff"></a-sphere>
+      <a-cylinder position="-0.58 0.3 1.05" radius="0.36" height="0.38" rotation="0 0 90" color="#0a0a0a"></a-cylinder>
+      <a-cylinder position="0.58 0.3 1.05" radius="0.36" height="0.38" rotation="0 0 90" color="#0a0a0a"></a-cylinder>
+      <a-cylinder position="-0.58 0.3 -1.05" radius="0.36" height="0.38" rotation="0 0 90" color="#0a0a0a"></a-cylinder>
+      <a-cylinder position="0.58 0.3 -1.05" radius="0.36" height="0.38" rotation="0 0 90" color="#0a0a0a"></a-cylinder>
+      <a-text value="F1 — YOU" position="0 1.2 0" align="center" color="#ffffff" width="4"></a-text>
+    </a-entity>
+    <a-plane position="0 0 0" rotation="-90 0 0" width="4" height="4" color="#1e7a2e" opacity="0.55"></a-plane>
+  </a-marker>
+  <a-entity camera></a-entity>
+</a-scene>
+</body>
+</html>
