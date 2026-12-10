@@ -64,6 +64,7 @@
   var previewDragging = false;
   var previewLastX = 0;
   var previewLastY = 0;
+  var previewRafId = 0;
 
   // Rotating 3D Driver Avatar Preview (Three.js)
   var drvScene = null;
@@ -74,6 +75,7 @@
   var drvAngle = 0.35;
   var drvDragging = false;
   var drvLastX = 0;
+  var drvRafId = 0;
 
   function $(id) { return document.getElementById(id); }
   function toCssHex(num) { return '#' + ('000000' + (Number(num) || 0).toString(16)).slice(-6); }
@@ -111,13 +113,24 @@
         }
       }
     }
+    // Stop hidden showroom loops completely when leaving showroom screens (zero background RAF during racing!)
+    if (id !== 'screen-cars' && previewRafId) {
+      cancelAnimationFrame(previewRafId);
+      previewRafId = 0;
+    }
+    if (id !== 'screen-player' && drvRafId) {
+      cancelAnimationFrame(drvRafId);
+      drvRafId = 0;
+    }
     if (id === 'screen-cars') {
       initCarPreview();
       resizeCarPreview();
+      startCarPreviewLoop();
     }
     if (id === 'screen-player') {
       initDriverPreview();
       resizeDriverPreview();
+      startDriverPreviewLoop();
     }
   }
 
@@ -448,15 +461,24 @@
       canvas.addEventListener(ev, function () { previewDragging = false; });
     });
 
-    (function loop() {
-      requestAnimationFrame(loop);
-      if (activeScreen !== 'screen-cars') return;
+    startCarPreviewLoop();
+  }
+
+  function startCarPreviewLoop() {
+    if (previewRafId || !previewRenderer) return;
+    function loop() {
+      if (activeScreen !== 'screen-cars') {
+        previewRafId = 0;
+        return;
+      }
+      previewRafId = requestAnimationFrame(loop);
       if (!previewDragging) previewAngle += 0.0075;
       if (previewTurntable) previewTurntable.rotation.y = previewAngle;
       previewCamera.position.y = previewPitch;
       previewCamera.lookAt(0, 0.48, 0);
       previewRenderer.render(previewScene, previewCamera);
-    })();
+    }
+    previewRafId = requestAnimationFrame(loop);
   }
 
   function resizeCarPreview() {
@@ -687,9 +709,17 @@
       canvas.addEventListener(ev, function () { drvDragging = false; });
     });
 
-    (function loop() {
-      requestAnimationFrame(loop);
-      if (activeScreen !== 'screen-player') return;
+    startDriverPreviewLoop();
+  }
+
+  function startDriverPreviewLoop() {
+    if (drvRafId || !drvRenderer) return;
+    function loop() {
+      if (activeScreen !== 'screen-player') {
+        drvRafId = 0;
+        return;
+      }
+      drvRafId = requestAnimationFrame(loop);
       var t = performance.now() * 0.001;
       if (!drvDragging) drvAngle += 0.0065;
       if (drvTurntable) drvTurntable.rotation.y = drvAngle;
@@ -712,7 +742,8 @@
       }
 
       drvRenderer.render(drvScene, drvCamera);
-    })();
+    }
+    drvRafId = requestAnimationFrame(loop);
   }
 
   function resizeDriverPreview() {

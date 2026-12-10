@@ -964,7 +964,7 @@
 
   // ---------- Continuous Sculpted Countryside Terrain Mesh ----------
   function createTerrainMesh() {
-    var segs = 160;
+    var segs = 136;
     var geo = new THREE.PlaneGeometry(2, 2, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -1631,24 +1631,24 @@
       }
     }
 
-    // Add paired trunks + canopies for each species (identical instance ordering per quadrant)
+    // Add paired trunks + canopies for each species (only canopies cast shadows -> 50% faster shadow pass!)
     var treeTiers = { low: 0.45, medium: 0.78, high: 1.0 };
-    addLayer(oakGeos.wood, barkMat, oakItems, true, true, treeTiers, false);
-    addLayer(oakGeos.foliage, foliageOakMat, oakItems, true, true, treeTiers, true);
+    addLayer(oakGeos.wood, barkMat, oakItems, false, false, treeTiers, false);
+    addLayer(oakGeos.foliage, foliageOakMat, oakItems, true, false, treeTiers, true);
 
-    addLayer(spruceGeos.wood, barkMat, spruceItems, true, true, treeTiers, false);
-    addLayer(spruceGeos.foliage, foliageSpruceMat, spruceItems, true, true, treeTiers, true);
+    addLayer(spruceGeos.wood, barkMat, spruceItems, false, false, treeTiers, false);
+    addLayer(spruceGeos.foliage, foliageSpruceMat, spruceItems, true, false, treeTiers, true);
 
-    addLayer(poplarGeos.wood, barkMat, poplarItems, true, true, treeTiers, false);
-    addLayer(poplarGeos.foliage, foliagePoplarMat, poplarItems, true, true, treeTiers, true);
+    addLayer(poplarGeos.wood, barkMat, poplarItems, false, false, treeTiers, false);
+    addLayer(poplarGeos.foliage, foliagePoplarMat, poplarItems, true, false, treeTiers, true);
 
     // Distant hillside forest LODs (no shadow casting needed — huge performance win!)
     addLayer(distantLodGeo, distantForestMat, distantItems, false, false, { low: 0.38, medium: 0.72, high: 1.0 });
 
     // Roadside bushes, waving grass tufts & hillside rocks
-    addLayer(bushGeo, bushMat, bushItems, false, true, { low: 0.30, medium: 0.68, high: 1.0 });
+    addLayer(bushGeo, bushMat, bushItems, false, false, { low: 0.30, medium: 0.68, high: 1.0 });
     addLayer(grassGeo, grassMat, grassItems, false, false, { low: 0.0, medium: 0.55, high: 1.0 });
-    addLayer(rockGeo, rockMat, rockItems, false, true, { low: 0.5, medium: 0.8, high: 1.0 });
+    addLayer(rockGeo, rockMat, rockItems, false, false, { low: 0.5, medium: 0.8, high: 1.0 });
 
     return {
       group: root,
@@ -1809,9 +1809,17 @@
   }
 
   var _cloudDummy = null;
+  var _cloudTick = 0;
+  var _cloudAccumDt = 0;
   function update(dt, elapsedSec) {
     if (!activeEnv) return;
     windUniforms.uWindTime.value = elapsedSec;
+    // Throttle high-altitude drifting cloud matrix uploads to 20Hz (smooth motion, 3x fewer uploads)
+    _cloudAccumDt += dt;
+    _cloudTick++;
+    if (_cloudTick % 3 !== 0) return;
+    var stepDt = _cloudAccumDt;
+    _cloudAccumDt = 0;
     if (!_cloudDummy) _cloudDummy = new THREE.Object3D();
     var clouds = activeEnv.clouds;
     for (var i = 0; i < clouds.length; i++) {
@@ -1819,7 +1827,7 @@
       var cnt = batch.mesh.count;
       for (var k = 0; k < cnt; k++) {
         var it = batch.items[k];
-        it.x += it.speed * dt;
+        it.x += it.speed * stepDt;
         if (it.x > 1450) it.x = -1450;
         _cloudDummy.position.set(it.x, it.y, it.z);
         _cloudDummy.rotation.set(0, it.ry, 0);

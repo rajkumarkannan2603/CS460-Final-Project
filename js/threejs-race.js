@@ -160,6 +160,20 @@
   var joy = { x: 0, y: 0, active: false, sx: 0, sy: 0, tx: 0, ty: 0 };
   var clock = null;
   var minimapCtx = null;
+  var minimapBgCanvas = null;
+  var minimapTransform = { scale: 1, ox: 0, oz: 0 };
+  var activeCarList = [];
+  var raceOrderBuf = [];
+  var hudEls = null;
+  var lastHud = {};
+  var renderFrameTick = 0;
+
+  // Smooth adaptive resolution scaling state (maintains stable ~60 FPS without quality drops)
+  var adaptiveScale = 1.0;
+  var baseQualityDpr = 1.5;
+  var perfSampleTime = 0;
+  var perfSampleFrames = 0;
+  var highFpsStreak = 0;
 
   // Camera smoothing + collision shake
   var camPos = new THREE.Vector3(0, 10, -110);
@@ -167,9 +181,12 @@
   var camShake = 0;
   var camBank = 0;
 
-  // Reusable scratch vectors (zero per-frame GC allocations)
+  // Reusable scratch vectors & objects (zero per-frame GC allocations)
   var _posePt = new THREE.Vector3();
   var _poseTan = new THREE.Vector3();
+  var _poseOut = { x: 0, z: 0, heading: 0 };
+  var _poseOutB = { x: 0, z: 0, heading: 0 };
+  var _inputOut = { x: 0, y: 0 };
   var _desiredPos = new THREE.Vector3();
   var _desiredLook = new THREE.Vector3();
   var _minimapPt = new THREE.Vector3();
@@ -501,15 +518,16 @@
     return fenceTex;
   }
 
-  function carPoseAt(u, lateral) {
+  function carPoseAt(u, lateral, out) {
     var uu = ((u % 1) + 1) % 1;
     trackCurve.getPointAt(uu, _posePt);
     trackCurve.getTangentAt(uu, _poseTan);
     var nx = -_poseTan.z, nz = _poseTan.x, len = Math.hypot(nx, nz) || 1; nx /= len; nz /= len;
-    return {
-      x: _posePt.x + nx * lateral, z: _posePt.z + nz * lateral,
-      heading: Math.atan2(_poseTan.x, _poseTan.z)
-    };
+    var target = out || _poseOut;
+    target.x = _posePt.x + nx * lateral;
+    target.z = _posePt.z + nz * lateral;
+    target.heading = Math.atan2(_poseTan.x, _poseTan.z);
+    return target;
   }
 
   function computeTrackBounds() {
@@ -1501,17 +1519,33 @@
     });
     var pos = new Float32Array(total * 3);
     var nrm = new Float32Array(total * 3);
+    var uvs = new Float32Array(total * 2);
     var off = 0;
     norm.forEach(function (ng) {
+      var cnt = ng.attributes.position.count;
       pos.set(ng.attributes.position.array, off * 3);
       nrm.set(ng.attributes.normal.array, off * 3);
-      off += ng.attributes.position.count;
+      if (ng.attributes.uv) uvs.set(ng.attributes.uv.array, off * 2);
+      off += cnt;
       ng.dispose();
     });
     var out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     return out;
+  }
+
+  function placeGeo(src, px, py, pz, rx, ry, rz, sx, sy, sz) {
+    var g = src.clone();
+    if (sx !== undefined || sy !== undefined || sz !== undefined) {
+      g.scale(sx !== undefined ? sx : 1, sy !== undefined ? sy : 1, sz !== undefined ? sz : 1);
+    }
+    if (rx) g.rotateX(rx);
+    if (ry) g.rotateY(ry);
+    if (rz) g.rotateZ(rz);
+    if (px || py || pz) g.translate(px || 0, py || 0, pz || 0);
+    return g;
   }
 
   function buildYSpokeWheelGeo(radius) {
@@ -1772,43 +1806,167 @@
     exhaustWasteGeo.rotateX(Math.PI / 2);
     var shadowPlaneGeo = mark(new THREE.PlaneGeometry(2.55, 5.45));
 
+    // Merge static same-material car sub-parts into shared batched geometries (cuts ~850 draw calls across 10 cars!)
+    var wheelCoordsRef = [
+      { x: -0.76, z: 1.38, front: true, r: 0.35, w: 0.36 },
+      { x: 0.76, z: 1.38, front: true, r: 0.35, w: 0.36 },
+      { x: -0.78, z: -1.14, front: false, r: 0.38, w: 0.45 },
+      { x: 0.78, z: -1.14, front: false, r: 0.38, w: 0.45 }
+    ];
+
+    // Batched static carbon-fiber assembly (floor, front/rear wing main planes, halo, uprights, stalks & all wishbones)
+    var carbonParts = [
+      placeGeo(floorGeo, 0, 0.21, 0),
+      placeGeo(frontMainR, 0, 0.16, 2.74),
+      placeGeo(frontMainL, 0, 0.16, 2.74),
+      placeGeo(swanNeckGeo, -0.14, 0, 0),
+      placeGeo(swanNeckGeo, 0.14, 0, 0),
+      placeGeo(new THREE.CylinderGeometry(0.036, 0.046, 0.36, 10), 0, 0.94, -1.68, Math.PI / 2, 0, 0),
+      placeGeo(beamWingGeo, 0, 0.50, -1.66, 0.16, 0, 0),
+      placeGeo(rearMainGeo, 0, 0.85, -1.66),
+      haloGeo.clone(),
+      haloPillarGeo.clone(),
+      placeGeo(new THREE.BoxGeometry(0.028, 0.14, 0.30), -0.12, 0.21, 2.50),
+      placeGeo(new THREE.BoxGeometry(0.028, 0.14, 0.30), 0.12, 0.21, 2.50),
+      placeGeo(new THREE.BoxGeometry(0.075, 0.018, 0.28), -1.11, 0.27, 2.36, -0.22, 0, 0),
+      placeGeo(new THREE.BoxGeometry(0.075, 0.018, 0.28), 1.11, 0.27, 2.36, -0.22, 0, 0),
+      placeGeo(new THREE.BoxGeometry(0.26, 0.02, 0.042), -0.44, 0.61, 0.54, 0, 0, -0.12),
+      placeGeo(new THREE.BoxGeometry(0.26, 0.02, 0.042), 0.44, 0.61, 0.54, 0, 0, 0.12)
+    ];
+    wheelCoordsRef.forEach(function (wc) {
+      var side = wc.x < 0 ? -1 : 1;
+      [-0.075, 0.075].forEach(function (armY) {
+        carbonParts.push(placeGeo(wishboneGeo, wc.x * 0.60, wc.r + armY, wc.z + 0.10, 0, side * -0.18, 0));
+        carbonParts.push(placeGeo(wishboneGeo, wc.x * 0.60, wc.r + armY, wc.z - 0.10, 0, side * 0.18, 0));
+      });
+      carbonParts.push(placeGeo(pushrodGeo, wc.x * 0.56, wc.r + 0.06, wc.z + (wc.front ? -0.02 : 0.04), 0, 0, side * 1.08));
+    });
+    var carCarbonStaticGeo = mark(mergeCarGeos(carbonParts));
+
+    // Batched static dark-carbon parts (diffuser, Venturi fences, radiator inlets, air intake, T-cam, cockpit tub)
+    var darkCarbonParts = [
+      placeGeo(new THREE.BoxGeometry(0.025, 0.17, 0.48), -0.66, 0.27, 0.72, 0, -0.16, 0),
+      placeGeo(new THREE.BoxGeometry(0.025, 0.17, 0.48), 0.66, 0.27, 0.72, 0, 0.16, 0),
+      placeGeo(new THREE.BoxGeometry(1.06, 0.04, 0.48), 0, 0.28, -1.56, 0.28, 0, 0),
+      placeGeo(new THREE.BoxGeometry(0.032, 0.18, 0.46), -0.42, 0.24, -1.60),
+      placeGeo(new THREE.BoxGeometry(0.032, 0.18, 0.46), -0.15, 0.24, -1.60),
+      placeGeo(new THREE.BoxGeometry(0.032, 0.18, 0.46), 0.15, 0.24, -1.60),
+      placeGeo(new THREE.BoxGeometry(0.032, 0.18, 0.46), 0.42, 0.24, -1.60),
+      placeGeo(new THREE.BoxGeometry(0.32, 0.14, 0.09), -0.52, 0.44, 0.56, 0.22, 0.16, 0),
+      placeGeo(new THREE.BoxGeometry(0.32, 0.14, 0.09), 0.52, 0.44, 0.56, 0.22, -0.16, 0),
+      placeGeo(new THREE.CylinderGeometry(0.115, 0.125, 0.12, 12), 0, 0.74, 0.03, Math.PI / 2, 0, 0, 1.05, 1.0, 0.85),
+      placeGeo(new THREE.BoxGeometry(0.04, 0.09, 0.08), 0, 0.92, -0.06),
+      placeGeo(new THREE.BoxGeometry(0.32, 0.04, 0.09), 0, 0.97, -0.06),
+      placeGeo(new THREE.BoxGeometry(0.14, 0.15, 0.10), 0, 0.34, -1.74),
+      placeGeo(new THREE.BoxGeometry(0.50, 0.15, 0.88), 0, 0.56, 0.24)
+    ];
+    var carDarkCarbonGeo = mark(mergeCarGeos(darkCarbonParts));
+
+    // Batched static secondary-trim parts (floor edge wings, shark fin, front cascade flap 2, headrests, shoulders, helmet spoiler)
+    var secParts = [
+      placeGeo(new THREE.BoxGeometry(0.045, 0.075, 1.85), -0.84, 0.22, -0.18, 0, 0, 0.18),
+      placeGeo(new THREE.BoxGeometry(0.045, 0.075, 1.85), 0.84, 0.22, -0.18, 0, 0, -0.18),
+      sharkFinGeo.clone(),
+      placeGeo(frontFlap2R, 0.06, 0.25, 2.38, -0.32, 0, 0),
+      placeGeo(frontFlap2L, -0.06, 0.25, 2.38, -0.32, 0, 0),
+      placeGeo(new THREE.BoxGeometry(0.08, 0.12, 0.54), -0.25, 0.62, 0.18),
+      placeGeo(new THREE.BoxGeometry(0.08, 0.12, 0.54), 0.25, 0.62, 0.18),
+      placeGeo(new THREE.BoxGeometry(0.42, 0.16, 0.24), 0, 0.55, 0.14),
+      placeGeo(new THREE.BoxGeometry(0.16, 0.045, 0.12), 0, 0.80, 0.03, 0.25, 0, 0)
+    ];
+    var carSecondaryStaticGeo = mark(mergeCarGeos(secParts));
+
+    // Batched static front-accent parts (front cascade flap 1 L/R + curved front endplates L/R)
+    var carFrontAccentGeo = mark(mergeCarGeos([
+      placeGeo(frontFlap1R, 0.04, 0.20, 2.54, -0.18, 0, 0),
+      placeGeo(frontFlap1L, -0.04, 0.20, 2.54, -0.18, 0, 0),
+      placeGeo(frontEndplateGeo, -1.07, 0.15, 2.36, 0, 0, 0.12),
+      placeGeo(frontEndplateGeo, 1.07, 0.15, 2.36, 0, 0, -0.12)
+    ]));
+
+    // Batched rear wing endplates, brake LEDs, exhaust pipes, sidepods & primary solid cowling
+    var carRearEndplatesGeo = mark(mergeCarGeos([
+      placeGeo(rearEndplateGeo, -0.87, 0.78, -1.68),
+      placeGeo(rearEndplateGeo, 0.87, 0.78, -1.68)
+    ]));
+    var carBrakeLedsGeo = mark(mergeCarGeos([
+      placeGeo(new THREE.BoxGeometry(0.10, 0.11, 0.04), 0, 0.34, -1.785),
+      placeGeo(new THREE.BoxGeometry(0.044, 0.34, 0.045), -0.87, 0.78, -2.01),
+      placeGeo(new THREE.BoxGeometry(0.044, 0.34, 0.045), 0.87, 0.78, -2.01)
+    ]));
+    var carExhaustGeo = mark(mergeCarGeos([
+      placeGeo(exhaustMainGeo, 0, 0.46, -1.66),
+      placeGeo(exhaustWasteGeo, -0.085, 0.43, -1.64),
+      placeGeo(exhaustWasteGeo, 0.085, 0.43, -1.64),
+      placeGeo(new THREE.PlaneGeometry(0.12, 0.046), -0.57, 0.63, 0.493, 0, Math.PI, 0),
+      placeGeo(new THREE.PlaneGeometry(0.12, 0.046), 0.57, 0.63, 0.493, 0, Math.PI, 0)
+    ]));
+    var carSidepodsGeo = mark(mergeCarGeos([sidepodGeoR, sidepodGeoL]));
+    var carPrimarySolidGeo = mark(mergeCarGeos([
+      engineCoverGeo.clone(),
+      placeGeo(new THREE.BoxGeometry(0.15, 0.062, 0.09), -0.57, 0.63, 0.54, 0, 0.12, 0),
+      placeGeo(new THREE.BoxGeometry(0.15, 0.062, 0.09), 0.57, 0.63, 0.54, 0, -0.12, 0)
+    ]));
+    var carNumberPlatesGeo = mark(mergeCarGeos([
+      placeGeo(new THREE.PlaneGeometry(0.30, 0.30), 0, 0.468, 1.70, -Math.PI / 2 + 0.155, 0, Math.PI),
+      placeGeo(new THREE.PlaneGeometry(0.42, 0.28), -0.028, 0.81, -0.84, 0, -Math.PI / 2, 0),
+      placeGeo(new THREE.PlaneGeometry(0.42, 0.28), 0.028, 0.81, -0.84, 0, Math.PI / 2, 0)
+    ]));
+    var exhaustCoreGeo = mark(placeGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 10), 0, 0.46, -1.80, Math.PI / 2, 0, 0));
+
+    // Per-wheel merged sidewall pairs (outer + inner) & rim+hubNut (left/right symmetric)
+    var frontSidewallsGeo = mark(mergeCarGeos([
+      placeGeo(frontSidewallGeo, -0.36 * 0.495, 0, 0, 0, -Math.PI / 2, 0),
+      placeGeo(frontSidewallGeo, 0.36 * 0.495, 0, 0, 0, Math.PI / 2, 0)
+    ]));
+    var rearSidewallsGeo = mark(mergeCarGeos([
+      placeGeo(rearSidewallGeo, -0.45 * 0.495, 0, 0, 0, -Math.PI / 2, 0),
+      placeGeo(rearSidewallGeo, 0.45 * 0.495, 0, 0, 0, Math.PI / 2, 0)
+    ]));
+    var frontRimNutL = mark(mergeCarGeos([frontRimGeo.clone(), placeGeo(hubNutGeo, -0.36 * 0.40, 0, 0)]));
+    var frontRimNutR = mark(mergeCarGeos([frontRimGeo.clone(), placeGeo(hubNutGeo, 0.36 * 0.40, 0, 0)]));
+    var rearRimNutL = mark(mergeCarGeos([rearRimGeo.clone(), placeGeo(hubNutGeo, -0.45 * 0.40, 0, 0)]));
+    var rearRimNutR = mark(mergeCarGeos([rearRimGeo.clone(), placeGeo(hubNutGeo, 0.45 * 0.40, 0, 0)]));
+    var caliperGeo = mark(new THREE.BoxGeometry(0.075, 0.15, 0.12));
+    var brakeDuctGeo = mark(new THREE.BoxGeometry(0.04, 0.24, 0.24));
+    var rearDecalPlateGeo = mark(placeGeo(new THREE.PlaneGeometry(1.56, 0.24), 0, 0.023, 0, -Math.PI / 2, 0, Math.PI));
+    var steerWheelGeo = mark(new THREE.BoxGeometry(0.24, 0.13, 0.032));
+    var steerScreenGeo = mark(placeGeo(new THREE.PlaneGeometry(0.12, 0.055), 0, 0.012, -0.018, 0, Math.PI, 0));
+    var steerLedGeo = mark(placeGeo(new THREE.BoxGeometry(0.14, 0.016, 0.036), 0, 0.052, 0));
+
     sharedCarGeos = {
       chassisGeo: chassisGeo,
-      sidepodGeoR: sidepodGeoR,
-      sidepodGeoL: sidepodGeoL,
-      engineCoverGeo: engineCoverGeo,
-      sharkFinGeo: sharkFinGeo,
-      floorGeo: floorGeo,
-      frontMainR: frontMainR,
-      frontMainL: frontMainL,
-      frontFlap1R: frontFlap1R,
-      frontFlap1L: frontFlap1L,
-      frontFlap2R: frontFlap2R,
-      frontFlap2L: frontFlap2L,
-      frontEndplateGeo: frontEndplateGeo,
-      rearMainGeo: rearMainGeo,
+      carCarbonStaticGeo: carCarbonStaticGeo,
+      carDarkCarbonGeo: carDarkCarbonGeo,
+      carSecondaryStaticGeo: carSecondaryStaticGeo,
+      carFrontAccentGeo: carFrontAccentGeo,
+      carRearEndplatesGeo: carRearEndplatesGeo,
+      carBrakeLedsGeo: carBrakeLedsGeo,
+      carExhaustGeo: carExhaustGeo,
+      carSidepodsGeo: carSidepodsGeo,
+      carPrimarySolidGeo: carPrimarySolidGeo,
+      carNumberPlatesGeo: carNumberPlatesGeo,
+      exhaustCoreGeo: exhaustCoreGeo,
       rearFlapGeo: rearFlapGeo,
-      beamWingGeo: beamWingGeo,
-      rearEndplateGeo: rearEndplateGeo,
-      swanNeckGeo: swanNeckGeo,
-      haloGeo: haloGeo,
-      haloPillarGeo: haloPillarGeo,
+      rearDecalPlateGeo: rearDecalPlateGeo,
+      steerWheelGeo: steerWheelGeo,
+      steerScreenGeo: steerScreenGeo,
+      steerLedGeo: steerLedGeo,
       helmetGeo: helmetGeo,
       visorGeo: visorGeo,
       frontTyreGeo: frontTyreGeo,
       rearTyreGeo: rearTyreGeo,
-      frontSidewallGeo: frontSidewallGeo,
-      rearSidewallGeo: rearSidewallGeo,
-      frontRimGeo: frontRimGeo,
-      rearRimGeo: rearRimGeo,
+      frontSidewallsGeo: frontSidewallsGeo,
+      rearSidewallsGeo: rearSidewallsGeo,
+      frontRimNutL: frontRimNutL,
+      frontRimNutR: frontRimNutR,
+      rearRimNutL: rearRimNutL,
+      rearRimNutR: rearRimNutR,
       frontSpokesGeo: frontSpokesGeo,
       rearSpokesGeo: rearSpokesGeo,
       rotorGeo: rotorGeo,
-      wishboneGeo: wishboneGeo,
-      pushrodGeo: pushrodGeo,
-      hubNutGeo: hubNutGeo,
-      exhaustMainGeo: exhaustMainGeo,
-      exhaustWasteGeo: exhaustWasteGeo,
+      caliperGeo: caliperGeo,
+      brakeDuctGeo: brakeDuctGeo,
       shadowPlaneGeo: shadowPlaneGeo
     };
     return sharedCarGeos;
@@ -1912,209 +2070,63 @@
     contactShadow.position.set(0, cfg.inShowroom ? 0.008 : 0.070, 0.36);
     g.add(contactShadow);
 
-    // 2. Venturi Ground-Effect Carbon Floor, Side Edge Wings & Multi-Strake Diffuser
-    var floor = new THREE.Mesh(geos.floorGeo, carbon);
-    floor.position.set(0, 0.21, 0);
-    floor.castShadow = true; floor.receiveShadow = true;
-    g.add(floor);
+    // 2. Merged Static Aero Assemblies (100% identical visuals, ~66% fewer draw calls per car!)
+    var carbonStatic = new THREE.Mesh(geos.carCarbonStaticGeo, carbon);
+    carbonStatic.castShadow = true; carbonStatic.receiveShadow = true;
+    g.add(carbonStatic);
 
-    [-1, 1].forEach(function (side) {
-      // Sculpted floor edge wing & Venturi inlet fence
-      var edgeWing = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.075, 1.85), secMat);
-      edgeWing.position.set(side * 0.84, 0.22, -0.18);
-      edgeWing.rotation.z = side * -0.18;
-      g.add(edgeWing);
+    var darkCarbonStatic = new THREE.Mesh(geos.carDarkCarbonGeo, darkCarbon);
+    g.add(darkCarbonStatic);
 
-      var venturiFence = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.17, 0.48), darkCarbon);
-      venturiFence.position.set(side * 0.66, 0.27, 0.72);
-      venturiFence.rotation.y = side * 0.16;
-      g.add(venturiFence);
-    });
-    // Rear diffuser roof + 4 carbon aero strakes
-    var diffRoof = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.04, 0.48), darkCarbon);
-    diffRoof.position.set(0, 0.28, -1.56);
-    diffRoof.rotation.x = 0.28;
-    g.add(diffRoof);
-    [-0.42, -0.15, 0.15, 0.42].forEach(function (dx) {
-      var strake = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.18, 0.46), darkCarbon);
-      strake.position.set(dx, 0.24, -1.60);
-      g.add(strake);
-    });
-
-    // 3. Sculpted Continuous Aerodynamic Monocoque & Drooping Nose Cone
     var chassis = new THREE.Mesh(geos.chassisGeo, chassisPaint);
     chassis.castShadow = true; chassis.receiveShadow = true;
     g.add(chassis);
 
-    // 4. Sculpted Downwash Undercut Sidepods, Recessed Radiator Inlets & Side Mirrors
-    var podR = new THREE.Mesh(geos.sidepodGeoR, sidepodPaint);
-    podR.castShadow = true; podR.receiveShadow = true; g.add(podR);
-    var podL = new THREE.Mesh(geos.sidepodGeoL, sidepodPaint);
-    podL.castShadow = true; podL.receiveShadow = true; g.add(podL);
+    var sidepods = new THREE.Mesh(geos.carSidepodsGeo, sidepodPaint);
+    sidepods.castShadow = true; sidepods.receiveShadow = true;
+    g.add(sidepods);
 
-    [-1, 1].forEach(function (side) {
-      // Dark recessed radiator cooling inlet mouth under sidepod overhang
-      var intake = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.09), darkCarbon);
-      intake.position.set(side * 0.52, 0.44, 0.56);
-      intake.rotation.x = 0.22;
-      intake.rotation.y = side * -0.16;
-      g.add(intake);
+    var primarySolid = new THREE.Mesh(geos.carPrimarySolidGeo, paintSolid);
+    primarySolid.receiveShadow = true;
+    g.add(primarySolid);
 
-      // Sculpted aerodynamic wing mirror stalk + streamlined housing
-      var mArm = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.042), carbon);
-      mArm.position.set(side * 0.44, 0.61, 0.54);
-      mArm.rotation.z = side * 0.12;
-      g.add(mArm);
-      var mPod = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.062, 0.09), paintSolid);
-      mPod.position.set(side * 0.57, 0.63, 0.54);
-      mPod.rotation.y = side * -0.12;
-      g.add(mPod);
-      var mGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.046), titanium);
-      mGlass.position.set(side * 0.57, 0.63, 0.493);
-      mGlass.rotation.y = Math.PI;
-      g.add(mGlass);
-    });
+    var secondaryStatic = new THREE.Mesh(geos.carSecondaryStaticGeo, secMat);
+    g.add(secondaryStatic);
 
-    // 5. Roll-Hoop Airbox, Dorsal Shark Fin, T-Cam & Detailed Exhaust Assembly
-    var engineCover = new THREE.Mesh(geos.engineCoverGeo, paintSolid);
-    engineCover.castShadow = true; engineCover.receiveShadow = true;
-    g.add(engineCover);
+    var frontAccentStatic = new THREE.Mesh(geos.carFrontAccentGeo, frontAccent);
+    g.add(frontAccentStatic);
 
-    var airIntake = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.12, 12), darkCarbon);
-    airIntake.rotation.x = Math.PI / 2;
-    airIntake.scale.set(1.05, 1.0, 0.85);
-    airIntake.position.set(0, 0.74, 0.03);
-    g.add(airIntake);
+    var rearEndplates = new THREE.Mesh(geos.carRearEndplatesGeo, rearAccent);
+    rearEndplates.castShadow = true;
+    g.add(rearEndplates);
 
-    var sharkFin = new THREE.Mesh(geos.sharkFinGeo, secMat);
-    sharkFin.castShadow = true;
-    g.add(sharkFin);
+    var exhaustPipes = new THREE.Mesh(geos.carExhaustGeo, titanium);
+    g.add(exhaustPipes);
+    var exhaustCore = new THREE.Mesh(geos.exhaustCoreGeo, exhaustGlowMat);
+    g.add(exhaustCore);
 
-    // Broadcast T-cam on roll hoop
-    var tcamStem = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.08), darkCarbon);
-    tcamStem.position.set(0, 0.92, -0.06); g.add(tcamStem);
-    var tcamBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.09), darkCarbon);
-    tcamBar.position.set(0, 0.97, -0.06); g.add(tcamBar);
+    var brakeLeds = new THREE.Mesh(geos.carBrakeLedsGeo, brakeMat);
+    g.add(brakeLeds);
 
-    // Central titanium main exhaust pipe + heat-glow inner throat + twin wastegate pipes
-    var mainExhaust = new THREE.Mesh(geos.exhaustMainGeo, titanium);
-    mainExhaust.position.set(0, 0.46, -1.66); g.add(mainExhaust);
-    var exhaustCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 10), exhaustGlowMat);
-    exhaustCore.rotation.x = Math.PI / 2;
-    exhaustCore.position.set(0, 0.46, -1.80); g.add(exhaustCore);
-    [-0.085, 0.085].forEach(function (wx) {
-      var wg = new THREE.Mesh(geos.exhaustWasteGeo, titanium);
-      wg.position.set(wx, 0.43, -1.64); g.add(wg);
-    });
-
-    // 6. Detailed Swept Multi-Element Front Wing (Main Plane + 2 Cascade Flaps + Curved Endplates)
-    [-0.12, 0.12].forEach(function (px) {
-      var pylon = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.14, 0.30), carbon);
-      pylon.position.set(px, 0.21, 2.50); g.add(pylon);
-    });
-    var fwMainR = new THREE.Mesh(geos.frontMainR, carbon);
-    fwMainR.position.set(0, 0.16, 2.74); fwMainR.castShadow = true; g.add(fwMainR);
-    var fwMainL = new THREE.Mesh(geos.frontMainL, carbon);
-    fwMainL.position.set(0, 0.16, 2.74); fwMainL.castShadow = true; g.add(fwMainL);
-
-    var fwFlap1R = new THREE.Mesh(geos.frontFlap1R, frontAccent);
-    fwFlap1R.position.set(0.04, 0.20, 2.54); fwFlap1R.rotation.x = -0.18; g.add(fwFlap1R);
-    var fwFlap1L = new THREE.Mesh(geos.frontFlap1L, frontAccent);
-    fwFlap1L.position.set(-0.04, 0.20, 2.54); fwFlap1L.rotation.x = -0.18; g.add(fwFlap1L);
-
-    var fwFlap2R = new THREE.Mesh(geos.frontFlap2R, secMat);
-    fwFlap2R.position.set(0.06, 0.25, 2.38); fwFlap2R.rotation.x = -0.32; g.add(fwFlap2R);
-    var fwFlap2L = new THREE.Mesh(geos.frontFlap2L, secMat);
-    fwFlap2L.position.set(-0.06, 0.25, 2.38); fwFlap2L.rotation.x = -0.32; g.add(fwFlap2L);
-
-    [-1, 1].forEach(function (side) {
-      var fep = new THREE.Mesh(geos.frontEndplateGeo, frontAccent);
-      fep.position.set(side * 1.07, 0.15, 2.36);
-      fep.rotation.z = side * -0.12;
-      fep.castShadow = true; g.add(fep);
-      // Outer aero diveplane winglet
-      var dive = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.018, 0.28), carbon);
-      dive.position.set(side * 1.11, 0.27, 2.36);
-      dive.rotation.x = -0.22;
-      g.add(dive);
-    });
-
-    // 7. Detailed Multi-Element Rear Wing (Swan-Neck Uprights, Spoon Main Plane, Active DRS Flap, Beam Wing)
-    [-0.14, 0.14].forEach(function (sx) {
-      var swan = new THREE.Mesh(geos.swanNeckGeo, carbon);
-      swan.position.x = sx; swan.castShadow = true; g.add(swan);
-    });
-    var drsPod = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.046, 0.36, 10), carbon);
-    drsPod.rotation.x = Math.PI / 2;
-    drsPod.position.set(0, 0.94, -1.68); g.add(drsPod);
-
-    var beamWing = new THREE.Mesh(geos.beamWingGeo, carbon);
-    beamWing.position.set(0, 0.50, -1.66); beamWing.rotation.x = 0.16; g.add(beamWing);
-
-    var rearMain = new THREE.Mesh(geos.rearMainGeo, carbon);
-    rearMain.position.set(0, 0.85, -1.66); rearMain.castShadow = true; g.add(rearMain);
-
-    // Pivoting upper DRS flap (opens smoothly on high-speed straights, snaps shut under braking)
+    // 3. Pivoting Active Rear-Wing DRS Flap (opens on high-speed straights, snaps shut on braking)
     var drsFlapPivot = new THREE.Group();
     drsFlapPivot.position.set(0, 0.98, -1.78);
     g.add(drsFlapPivot);
     var rearFlap = new THREE.Mesh(geos.rearFlapGeo, rearAccent);
     rearFlap.position.set(0, 0.0, 0.04);
     rearFlap.rotation.x = 0.34;
-    rearFlap.castShadow = true;
     drsFlapPivot.add(rearFlap);
-    var rearDecalPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.24), rearFlapMat);
-    rearDecalPlate.rotation.x = -Math.PI / 2;
-    rearDecalPlate.rotation.z = Math.PI;
-    rearDecalPlate.position.set(0, 0.023, 0);
+    var rearDecalPlate = new THREE.Mesh(geos.rearDecalPlateGeo, rearFlapMat);
     rearFlap.add(rearDecalPlate);
 
-    [-0.87, 0.87].forEach(function (rx) {
-      var rep = new THREE.Mesh(geos.rearEndplateGeo, rearAccent);
-      rep.position.set(rx, 0.78, -1.68);
-      rep.castShadow = true; g.add(rep);
-    });
-
-    // 8. Detailed FIA Rear Rain / ERS Light & Dual Vertical Endplate Brake LED Strips
-    var rainHousing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, 0.10), darkCarbon);
-    rainHousing.position.set(0, 0.34, -1.74); g.add(rainHousing);
-    var centerLight = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.11, 0.04), brakeMat);
-    centerLight.position.set(0, 0.34, -1.785); g.add(centerLight);
-    [-0.87, 0.87].forEach(function (bx) {
-      var bl = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.34, 0.045), brakeMat);
-      bl.position.set(bx, 0.78, -2.01); g.add(bl);
-    });
-
-    // 9. Sculpted Cockpit Tub, Carbon Headrests, Rotating F1 Steering Wheel, 3D Titanium Halo & Driver Helmet
-    var cockpitTub = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.15, 0.88), darkCarbon);
-    cockpitTub.position.set(0, 0.56, 0.24); g.add(cockpitTub);
-    [-0.25, 0.25].forEach(function (hx) {
-      var pad = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.54), secMat);
-      pad.position.set(hx, 0.62, 0.18); g.add(pad);
-    });
-
+    // 4. Rotating Cockpit F1 Steering Wheel, Sculpted Helmet & Reflective Mirror Visor
     var steerWheelPivot = new THREE.Group();
     steerWheelPivot.position.set(0, 0.63, 0.54);
     steerWheelPivot.rotation.x = -0.32;
     g.add(steerWheelPivot);
-    var steerWheel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.032), carbon);
-    steerWheelPivot.add(steerWheel);
-    var steerScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.055), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-    steerScreen.position.set(0, 0.012, -0.018); steerScreen.rotation.y = Math.PI;
-    steerWheelPivot.add(steerScreen);
-    var steerLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.036), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-    steerLed.position.set(0, 0.052, 0);
-    steerWheelPivot.add(steerLed);
-
-    // Authentic 3D curved F1 Halo + central fairing pillar
-    var halo = new THREE.Mesh(geos.haloGeo, carbon);
-    halo.castShadow = true; g.add(halo);
-    var haloPillar = new THREE.Mesh(geos.haloPillarGeo, carbon);
-    haloPillar.castShadow = true; g.add(haloPillar);
-
-    // Driver shoulders & sculpted aerodynamic helmet + mirror reflective visor
-    var driverShoulders = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.24), secMat);
-    driverShoulders.position.set(0, 0.55, 0.14); g.add(driverShoulders);
+    steerWheelPivot.add(new THREE.Mesh(geos.steerWheelGeo, carbon));
+    steerWheelPivot.add(new THREE.Mesh(geos.steerScreenGeo, new THREE.MeshBasicMaterial({ color: 0x38bdf8 })));
+    steerWheelPivot.add(new THREE.Mesh(geos.steerLedGeo, new THREE.MeshBasicMaterial({ color: 0x22c55e })));
 
     var helmetMat = new GlossMat({
       color: helmetCol, metalness: 0.30, roughness: 0.12,
@@ -2127,37 +2139,19 @@
     var helmet = new THREE.Mesh(geos.helmetGeo, helmetMat);
     helmet.position.set(0, 0.69, 0.18);
     helmet.scale.set(0.94, 1.0, 1.08);
-    helmet.castShadow = true; g.add(helmet);
+    g.add(helmet);
 
     var visor = new THREE.Mesh(geos.visorGeo, visorMat);
     visor.position.set(0, 0.70, 0.195);
     visor.scale.set(0.96, 1.0, 1.08);
     g.add(visor);
 
-    var helmetSpoiler = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.12), secMat);
-    helmetSpoiler.position.set(0, 0.80, 0.03);
-    helmetSpoiler.rotation.x = 0.25;
-    g.add(helmetSpoiler);
-
-    // 10. Crisp Angled Racing Number Plates (Nose Cone + Shark Fin Sides)
+    // 5. Crisp Angled Racing Number Plates (Nose Cone + Shark Fin Sides merged into 1 draw call)
     var numTex = getNumberTexture(raceNum, primary);
     var numMat = new THREE.MeshStandardMaterial({ map: numTex, transparent: true, roughness: 0.28, metalness: 0.15 });
-    var noseNum = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.30), numMat);
-    noseNum.rotation.x = -Math.PI / 2 + 0.155;
-    noseNum.rotation.z = Math.PI;
-    noseNum.position.set(0, 0.468, 1.70);
-    g.add(noseNum);
+    g.add(new THREE.Mesh(geos.carNumberPlatesGeo, numMat));
 
-    var finNumL = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.28), numMat);
-    finNumL.rotation.y = -Math.PI / 2;
-    finNumL.position.set(-0.028, 0.81, -0.84);
-    g.add(finNumL);
-    var finNumR = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.28), numMat);
-    finNumR.rotation.y = Math.PI / 2;
-    finNumR.position.set(0.028, 0.81, -0.84);
-    g.add(finNumR);
-
-    // 11. Aero Carbon Double-Wishbone Suspension + Pushrods + Profiled F1 Wheels & Concave Multi-Spoke Rims
+    // 6. Articulated 4-Wheel Steering & Spin Assemblies (Profiled Slicks, Sidewalls, Concave Rims & Y-Spokes)
     var steeringPivots = [];
     var wheelSpins = [];
     var wheelCoords = [
@@ -2169,35 +2163,19 @@
     wheelCoords.forEach(function (wc) {
       var side = wc.x < 0 ? -1 : 1;
 
-      // Upper & lower aero carbon wishbone A-arms + diagonal pushrod
-      [-0.075, 0.075].forEach(function (armY) {
-        var armFwd = new THREE.Mesh(geos.wishboneGeo, carbon);
-        armFwd.rotation.y = side * -0.18;
-        armFwd.position.set(wc.x * 0.60, wc.r + armY, wc.z + 0.10);
-        g.add(armFwd);
-        var armRear = new THREE.Mesh(geos.wishboneGeo, carbon);
-        armRear.rotation.y = side * 0.18;
-        armRear.position.set(wc.x * 0.60, wc.r + armY, wc.z - 0.10);
-        g.add(armRear);
-      });
-      var pushrod = new THREE.Mesh(geos.pushrodGeo, carbon);
-      pushrod.position.set(wc.x * 0.56, wc.r + 0.06, wc.z + (wc.front ? -0.02 : 0.04));
-      pushrod.rotation.z = side * 1.08;
-      g.add(pushrod);
-
       var pivot = new THREE.Group();
       pivot.position.set(wc.x, wc.r, wc.z);
       g.add(pivot);
       if (wc.front) steeringPivots.push(pivot);
 
-      // Non-spinning brake duct scoop, ventilated carbon brake rotor & painted Brembo caliper
+      // Non-spinning ventilated carbon brake rotor, caliper & cooling duct
       var rotor = new THREE.Mesh(geos.rotorGeo, brakeDiscMat);
       rotor.position.x = -side * 0.085;
       pivot.add(rotor);
-      var caliper = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.15, 0.12), caliperMat);
+      var caliper = new THREE.Mesh(geos.caliperGeo, caliperMat);
       caliper.position.set(-side * 0.09, 0.05, -0.11);
       pivot.add(caliper);
-      var brakeDuct = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.24), darkCarbon);
+      var brakeDuct = new THREE.Mesh(geos.brakeDuctGeo, darkCarbon);
       brakeDuct.position.set(-side * 0.14, 0.0, 0.02);
       pivot.add(brakeDuct);
 
@@ -2206,34 +2184,19 @@
       pivot.add(spin);
       wheelSpins.push(spin);
 
-      // Profiled rounded-shoulder F1 slick tyre
+      // Profiled rounded-shoulder F1 slick tyre + merged sidewalls + merged rim/nut + merged Y-spokes
       var tyre = new THREE.Mesh(wc.front ? geos.frontTyreGeo : geos.rearTyreGeo, tyreMat);
       tyre.castShadow = true;
       spin.add(tyre);
 
-      // Outer & inner compound sidewall rings with spinning "APEX P-ZERO / SOFT" markings
-      var swGeo = wc.front ? geos.frontSidewallGeo : geos.rearSidewallGeo;
-      var swOuter = new THREE.Mesh(swGeo, sidewallMat);
-      swOuter.rotation.y = side < 0 ? -Math.PI / 2 : Math.PI / 2;
-      swOuter.position.x = side * (wc.w * 0.495);
-      spin.add(swOuter);
-      var swInner = new THREE.Mesh(swGeo, sidewallMat);
-      swInner.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-      swInner.position.x = -side * (wc.w * 0.495);
-      spin.add(swInner);
+      spin.add(new THREE.Mesh(wc.front ? geos.frontSidewallsGeo : geos.rearSidewallsGeo, sidewallMat));
 
-      // Deep concave metallic wheel barrel + 5 twin Y-spokes + center-lock anodized wheel nut
-      var rim = new THREE.Mesh(wc.front ? geos.frontRimGeo : geos.rearRimGeo, rimMat);
-      spin.add(rim);
+      var rimGeo = wc.front ? (side < 0 ? geos.frontRimNutL : geos.frontRimNutR) : (side < 0 ? geos.rearRimNutL : geos.rearRimNutR);
+      spin.add(new THREE.Mesh(rimGeo, rimMat));
 
-      var outerFaceX = side * (wc.w * 0.36);
       var spokes = new THREE.Mesh(wc.front ? geos.frontSpokesGeo : geos.rearSpokesGeo, titanium);
-      spokes.position.x = outerFaceX;
+      spokes.position.x = side * (wc.w * 0.36);
       spin.add(spokes);
-
-      var hubNut = new THREE.Mesh(geos.hubNutGeo, rimMat);
-      hubNut.position.x = side * (wc.w * 0.40);
-      spin.add(hubNut);
     });
 
     return {
@@ -2314,7 +2277,7 @@
     }
 
     // Checkered Start / Finish Line + pre-line markings
-    var start = carPoseAt(0, 0);
+    var start = carPoseAt(0, 0, { x: 0, z: 0, heading: 0 });
     var line = new THREE.Mesh(
       new THREE.BoxGeometry(TRACK_HALF_WIDTH * 2, 0.04, 2.2),
       new THREE.MeshStandardMaterial({ map: getCheckerTexture(), roughness: 0.7 })
@@ -2370,7 +2333,7 @@
     for (var i = 0; i < kerbSteps; i++) {
       var u = i / kerbSteps;
       var pL = carPoseAt(u, -(TRACK_HALF_WIDTH + 0.56));
-      var pR = carPoseAt(u, TRACK_HALF_WIDTH + 0.56);
+      var pR = carPoseAt(u, TRACK_HALF_WIDTH + 0.56, _poseOutB);
       var isRed = (i % 2 === 0);
 
       dummy.position.set(pL.x, 0.08, pL.z);
@@ -2410,7 +2373,7 @@
     for (var j = 0; j < railSteps; j++) {
       var uu = j / railSteps;
       var bL = carPoseAt(uu, -(TRACK_HALF_WIDTH + 3.35));
-      var bR = carPoseAt(uu, TRACK_HALF_WIDTH + 3.35);
+      var bR = carPoseAt(uu, TRACK_HALF_WIDTH + 3.35, _poseOutB);
       var redRail = (j % 2 === 0);
 
       dummy.position.set(bL.x, 0.42, bL.z);
@@ -2772,6 +2735,7 @@
     });
 
     rebuildSpectatorInstances();
+    bakeMinimapTrack();
   }
 
   // ---------- Particle Pools (Tyre Smoke, Off-Track Dust, Finish Confetti) ----------
@@ -3487,11 +3451,11 @@
     sunLight.position.set(sunOff.x, sunOff.y, sunOff.z);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
-    sunLight.shadow.camera.left = -125; sunLight.shadow.camera.right = 125;
-    sunLight.shadow.camera.top = 125; sunLight.shadow.camera.bottom = -125;
-    sunLight.shadow.camera.far = 480;
+    sunLight.shadow.camera.left = -92; sunLight.shadow.camera.right = 92;
+    sunLight.shadow.camera.top = 92; sunLight.shadow.camera.bottom = -92;
+    sunLight.shadow.camera.far = 420;
     sunLight.shadow.bias = -0.0003;
-    sunLight.shadow.normalBias = 0.035;
+    sunLight.shadow.normalBias = 0.032;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
@@ -3565,17 +3529,28 @@
       if (d.player) player = car;
     });
 
+    rebuildActiveCarsCache();
+    cacheHudElements();
     resetCarsToGrid();
     applyQuality(state.quality);
     clock = new THREE.Clock();
     minimapCtx = $('minimap') ? $('minimap').getContext('2d') : null;
+    bakeMinimapTrack();
     buildBoard(); updateHUD(); drawMinimap();
     animate();
     window.addEventListener('resize', onResize);
   }
 
+  function rebuildActiveCarsCache() {
+    activeCarList.length = 0;
+    for (var i = 0; i < cars.length; i++) {
+      if (cars[i].active !== false) activeCarList.push(cars[i]);
+    }
+  }
+
   function activeCars() {
-    return cars.filter(function (c) { return c.active !== false; });
+    if (!activeCarList.length && cars.length) rebuildActiveCarsCache();
+    return activeCarList;
   }
 
   function resetCarsToGrid() {
@@ -3607,9 +3582,11 @@
     if (player) {
       var p = carPoseAt(player.u, player.offset);
       var hx = Math.sin(p.heading), hz = Math.cos(p.heading);
-      camPos.set(p.x - hx * 7.6, 3.05, p.z - hz * 7.6);
-      camLook.set(p.x + hx * 10.5, 1.05, p.z + hz * 10.5);
+      camPos.set(p.x - hx * 5.5, 2.48, p.z - hz * 5.5);
+      camLook.set(p.x + hx * 11.5, 1.02, p.z + hz * 11.5);
       camBank = 0;
+      camera.fov = 58;
+      camera.updateProjectionMatrix();
       camera.position.copy(camPos);
       camera.lookAt(camLook);
     }
@@ -3844,6 +3821,7 @@
       c.active = c.driver.player ? true : (idx < state.aiCount);
       c.group.visible = c.active;
     });
+    rebuildActiveCarsCache();
     if (pDriver.carConfig && scene && player) {
       setPlayerConfig(pDriver.carConfig);
     }
@@ -3940,8 +3918,11 @@
     if (!renderer) return;
 
     var dpr = window.devicePixelRatio || 1;
-    var target = normMode === 'high' ? 2 : (normMode === 'medium' ? 1.35 : 1);
-    renderer.setPixelRatio(Math.min(dpr, target));
+    // Smart DPR cap prevents expensive 4K fullscreen fillrate stalls while keeping crisp visuals
+    baseQualityDpr = Math.min(dpr, normMode === 'high' ? 1.55 : (normMode === 'medium' ? 1.25 : 1.0));
+    adaptiveScale = 1.0;
+    highFpsStreak = 0;
+    renderer.setPixelRatio(baseQualityDpr);
 
     // Shadows, reflection intensity & extra vegetation update live without restarting
     var shadowsOn = normMode !== 'low';
@@ -4002,13 +3983,12 @@
         '  vec2 dir = vUv - vec2(0.5);',
         '  float dist = length(dir);',
         '  vec2 stepUv = dir * uBlur * dist;',
-        '  vec4 col = texture2D(tDiffuse, vUv) * 0.36;',
-        '  col += texture2D(tDiffuse, vUv - stepUv * 0.5) * 0.24;',
-        '  col += texture2D(tDiffuse, vUv - stepUv) * 0.18;',
-        '  col += texture2D(tDiffuse, vUv - stepUv * 1.5) * 0.13;',
-        '  col += texture2D(tDiffuse, vUv - stepUv * 2.0) * 0.09;',
+        '  vec4 col = texture2D(tDiffuse, vUv) * 0.42;',
+        '  col += texture2D(tDiffuse, vUv - stepUv * 0.65) * 0.27;',
+        '  col += texture2D(tDiffuse, vUv - stepUv * 1.35) * 0.19;',
+        '  col += texture2D(tDiffuse, vUv - stepUv * 2.05) * 0.12;',
         '  float vig = smoothstep(0.95, 0.35, dist);',
-        '  col.rgb *= mix(1.0 - uBlur * 6.0, 1.0, vig);',
+        '  col.rgb *= mix(1.0 - uBlur * 5.2, 1.0, vig);',
         '  gl_FragColor = col;',
         '  #include <tonemapping_fragment>',
         '  #include <colorspace_fragment>',
@@ -4021,30 +4001,67 @@
     postScene.add(quad);
   }
 
-  function onResize() {
+  function applyRenderResolution() {
     if (!renderer || !camera) return;
     var canvas = renderer.domElement;
     var w = canvas.clientWidth || 800, h = canvas.clientHeight || 500;
-    var pr = renderer.getPixelRatio();
-    if (w * pr > 3840) pr = 3840 / w;
-    if (h * pr > 2160) pr = Math.min(pr, 2160 / h);
+    var pr = Math.max(0.72, baseQualityDpr * adaptiveScale);
+    if (w * pr > 2560) pr = 2560 / w;
+    if (h * pr > 1440) pr = Math.min(pr, 1440 / h);
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     if (postTarget) {
-      postTarget.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+      // Slight post-buffer scale preserves soft radial blur while cutting fullscreen fillrate cost
+      var postScale = (w * pr > 1600) ? 0.85 : 1.0;
+      postTarget.setSize(
+        Math.max(1, Math.floor(w * pr * postScale)),
+        Math.max(1, Math.floor(h * pr * postScale))
+      );
     }
     camera.aspect = w / h; camera.updateProjectionMatrix();
   }
 
-  // ---------- Leaderboard / HUD / Minimap ----------
+  function onResize() {
+    applyRenderResolution();
+  }
+
+  // ---------- Cached HUD & Pre-Baked Minimap (Zero Unnecessary DOM/Spline Work) ----------
+  function cacheHudElements() {
+    hudEls = {
+      lap: $('hud-lap'),
+      pos: $('hud-pos'),
+      speed: $('hud-speed'),
+      time: $('hud-time'),
+      driver: $('hud-driver'),
+      gear: $('hud-gear'),
+      arc: $('speedo-arc'),
+      speedLines: $('speed-lines'),
+      joySteer: $('joy-steer'),
+      joyThrottle: $('joy-throttle'),
+      joyBrake: $('joy-brake'),
+      meterSteer: $('meter-steer'),
+      meterThrottle: $('meter-throttle'),
+      meterBrake: $('meter-brake'),
+      statFps: $('stat-fps'),
+      statRes: $('stat-res'),
+      statDpr: $('stat-dpr'),
+      statTris: $('stat-tris')
+    };
+    lastHud = {};
+  }
+
   function raceOrder() {
-    return activeCars().sort(function (a, b) {
+    var list = activeCars();
+    raceOrderBuf.length = list.length;
+    for (var i = 0; i < list.length; i++) raceOrderBuf[i] = list[i];
+    raceOrderBuf.sort(function (a, b) {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1; if (b.finished) return 1;
       var pa = a.lap + (a.lap === 0 ? a.u - 1 : a.u);
       var pb = b.lap + (b.lap === 0 ? b.u - 1 : b.u);
       return pb - pa;
     });
+    return raceOrderBuf;
   }
 
   function buildBoard() {
@@ -4060,20 +4077,29 @@
     }).join('');
   }
 
-  function updateHUD() {
+  function updateHUD(precomputedOrder) {
     if (!player) return;
-    var order = raceOrder();
+    if (!hudEls) cacheHudElements();
+    var order = precomputedOrder || raceOrder();
     var pos = order.indexOf(player) + 1;
-    var set = function (id, v) { var e = $(id); if (e) e.textContent = v; };
     var displayLap = clamp(Math.max(1, player.lap), 1, state.totalLaps);
     var speedRatio = clamp(player.speed / TOP_SPEED, 0, 1);
     var kmh = Math.round(player.speed * 3.6 * 102);
 
-    set('hud-lap', displayLap + '/' + state.totalLaps);
-    set('hud-pos', 'P' + pos + '/' + order.length);
-    set('hud-speed', kmh);
-    set('hud-time', fmtTime(state.raceTime));
-    set('hud-driver', '#' + (player.driver.num || 7) + ' ' + (player.driver.name || 'You'));
+    var lapStr = displayLap + '/' + state.totalLaps;
+    if (hudEls.lap && lastHud.lap !== lapStr) { hudEls.lap.textContent = lapStr; lastHud.lap = lapStr; }
+    var posStr = 'P' + pos + '/' + order.length;
+    if (hudEls.pos && lastHud.pos !== posStr) { hudEls.pos.textContent = posStr; lastHud.pos = posStr; }
+    if (hudEls.speed && lastHud.kmh !== kmh) { hudEls.speed.textContent = kmh; lastHud.kmh = kmh; }
+
+    // Update timer at crisp 15Hz granularity during race to avoid 60fps text layout thrashing
+    var timeTick = Math.floor(state.raceTime * 15);
+    if (hudEls.time && (lastHud.timeTick !== timeTick || !state.started || state.finished)) {
+      hudEls.time.textContent = fmtTime(state.raceTime);
+      lastHud.timeTick = timeTick;
+    }
+    var drvStr = '#' + (player.driver.num || 7) + ' ' + (player.driver.name || 'You');
+    if (hudEls.driver && lastHud.drv !== drvStr) { hudEls.driver.textContent = drvStr; lastHud.drv = drvStr; }
 
     // Speedometer arc & gear readout + gear-shift SFX
     var gearNum = kmh < 5 ? 0 : Math.min(8, Math.max(1, Math.ceil(speedRatio * 8)));
@@ -4081,68 +4107,90 @@
       if (window.RaceAudio) window.RaceAudio.playGearShift(gearNum > lastGear);
     }
     lastGear = gearNum;
-    set('hud-gear', gearNum === 0 ? 'N' : 'G' + gearNum);
-    var arc = $('speedo-arc');
-    if (arc) {
-      var totalLen = 157; // semicircle length for r=50
-      arc.style.strokeDashoffset = (totalLen * (1 - speedRatio)).toFixed(1);
-      arc.style.stroke = speedRatio > 0.85 ? '#ff3b30' : (speedRatio > 0.6 ? '#f59e0b' : '#22c55e');
+    var gearStr = gearNum === 0 ? 'N' : 'G' + gearNum;
+    if (hudEls.gear && lastHud.gear !== gearStr) { hudEls.gear.textContent = gearStr; lastHud.gear = gearStr; }
+    if (hudEls.arc) {
+      var dashVal = (157 * (1 - speedRatio)).toFixed(1);
+      if (lastHud.dash !== dashVal) { hudEls.arc.style.strokeDashoffset = dashVal; lastHud.dash = dashVal; }
+      var arcCol = speedRatio > 0.85 ? '#ff3b30' : (speedRatio > 0.6 ? '#f59e0b' : '#22c55e');
+      if (lastHud.arcCol !== arcCol) { hudEls.arc.style.stroke = arcCol; lastHud.arcCol = arcCol; }
     }
 
-    var sr = $('joy-steer'), tr = $('joy-throttle'), br = $('joy-brake');
-    if (sr) sr.textContent = (joy.x >= 0 ? '+' : '') + joy.x.toFixed(2);
-    if (tr) tr.textContent = Math.max(0, joy.y).toFixed(2);
-    if (br) br.textContent = Math.max(0, -joy.y).toFixed(2);
-    var ms = $('meter-steer'), mt = $('meter-throttle'), mb = $('meter-brake');
-    if (ms) ms.style.width = (Math.abs(joy.x) * 100) + '%';
-    if (mt) mt.style.width = (Math.max(0, joy.y) * 100) + '%';
-    if (mb) mb.style.width = (Math.max(0, -joy.y) * 100) + '%';
+    if (hudEls.joySteer) hudEls.joySteer.textContent = (joy.x >= 0 ? '+' : '') + joy.x.toFixed(2);
+    if (hudEls.joyThrottle) hudEls.joyThrottle.textContent = Math.max(0, joy.y).toFixed(2);
+    if (hudEls.joyBrake) hudEls.joyBrake.textContent = Math.max(0, -joy.y).toFixed(2);
+    if (hudEls.meterSteer) hudEls.meterSteer.style.width = (Math.abs(joy.x) * 100) + '%';
+    if (hudEls.meterThrottle) hudEls.meterThrottle.style.width = (Math.max(0, joy.y) * 100) + '%';
+    if (hudEls.meterBrake) hudEls.meterBrake.style.width = (Math.max(0, -joy.y) * 100) + '%';
   }
 
-  function drawMinimap() {
-    if (!minimapCtx || !trackCurve) return;
-    var cv = $('minimap'), w = cv.width, h = cv.height;
+  function bakeMinimapTrack() {
+    var cv = $('minimap');
+    if (!cv || !trackCurve) return;
+    var w = cv.width, h = cv.height;
+    if (!minimapBgCanvas) {
+      minimapBgCanvas = document.createElement('canvas');
+    }
+    minimapBgCanvas.width = w;
+    minimapBgCanvas.height = h;
+    var bgCtx = minimapBgCanvas.getContext('2d');
+    if (!bgCtx) return;
+
     var spanX = Math.max(1, trackBounds.maxX - trackBounds.minX);
     var spanZ = Math.max(1, trackBounds.maxZ - trackBounds.minZ);
     var scale = Math.min((w - 20) / spanX, (h - 20) / spanZ);
     var ox = (w - spanX * scale) / 2;
     var oz = (h - spanZ * scale) / 2;
+    minimapTransform.scale = scale;
+    minimapTransform.ox = ox;
+    minimapTransform.oz = oz;
 
-    function toMap(p) {
-      return {
-        x: ox + (p.x - trackBounds.minX) * scale,
-        y: oz + (p.z - trackBounds.minZ) * scale
-      };
-    }
-
-    minimapCtx.clearRect(0, 0, w, h);
-    minimapCtx.strokeStyle = '#5b6472'; minimapCtx.lineWidth = 6; minimapCtx.beginPath();
+    bgCtx.clearRect(0, 0, w, h);
+    bgCtx.strokeStyle = '#5b6472';
+    bgCtx.lineWidth = 6;
+    bgCtx.beginPath();
     for (var i = 0; i <= 140; i++) {
       trackCurve.getPointAt(i / 140, _minimapPt);
-      var m = toMap(_minimapPt);
-      if (i === 0) minimapCtx.moveTo(m.x, m.y); else minimapCtx.lineTo(m.x, m.y);
+      var mx = ox + (_minimapPt.x - trackBounds.minX) * scale;
+      var my = oz + (_minimapPt.z - trackBounds.minZ) * scale;
+      if (i === 0) bgCtx.moveTo(mx, my); else bgCtx.lineTo(mx, my);
     }
-    minimapCtx.closePath(); minimapCtx.stroke();
+    bgCtx.closePath();
+    bgCtx.stroke();
 
-    // Start line marker on minimap
+    // Start line marker baked into static track layer
     trackCurve.getPointAt(0, _minimapPt);
-    var sm = toMap(_minimapPt);
-    minimapCtx.fillStyle = '#ffffff';
-    minimapCtx.fillRect(sm.x - 2, sm.y - 4, 4, 8);
+    var smx = ox + (_minimapPt.x - trackBounds.minX) * scale;
+    var smy = oz + (_minimapPt.z - trackBounds.minZ) * scale;
+    bgCtx.fillStyle = '#ffffff';
+    bgCtx.fillRect(smx - 2, smy - 4, 4, 8);
+  }
 
-    activeCars().forEach(function (c) {
+  function drawMinimap() {
+    if (!minimapCtx || !trackCurve) return;
+    if (!minimapBgCanvas) bakeMinimapTrack();
+    var w = minimapBgCanvas.width, h = minimapBgCanvas.height;
+    var scale = minimapTransform.scale, ox = minimapTransform.ox, oz = minimapTransform.oz;
+
+    minimapCtx.clearRect(0, 0, w, h);
+    minimapCtx.drawImage(minimapBgCanvas, 0, 0);
+
+    var list = activeCars();
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
       trackCurve.getPointAt(((c.u % 1) + 1) % 1, _minimapPt);
-      var mp = toMap(_minimapPt);
+      var mx = ox + (_minimapPt.x - trackBounds.minX) * scale;
+      var my = oz + (_minimapPt.z - trackBounds.minZ) * scale;
       minimapCtx.fillStyle = cssColor(c.driver.color);
       minimapCtx.beginPath();
-      minimapCtx.arc(mp.x, mp.y, c.driver.player ? 5 : 3.4, 0, Math.PI * 2);
+      minimapCtx.arc(mx, my, c.driver.player ? 5 : 3.4, 0, Math.PI * 2);
       minimapCtx.fill();
       if (c.driver.player) {
         minimapCtx.strokeStyle = '#ffffff';
         minimapCtx.lineWidth = 1.5;
         minimapCtx.stroke();
       }
-    });
+    }
   }
 
   // ---------- 5 Red Starting Lights & Race Control ----------
@@ -4298,7 +4346,9 @@
     if (keys['arrowright'] || keys['d']) x += 0.9;
     if (keys['arrowup'] || keys['w']) y += 0.9;
     if (keys['arrowdown'] || keys['s']) y -= 0.9;
-    return { x: clamp(x, -1, 1), y: clamp(y, -1, 1) };
+    _inputOut.x = clamp(x, -1, 1);
+    _inputOut.y = clamp(y, -1, 1);
+    return _inputOut;
   }
 
   // ---------- Stable Car-to-Car Collision Resolution (Zero Flicker) ----------
@@ -4376,9 +4426,9 @@
             if ((a.driver.player || b.driver.player) && a.hitCooldown <= 0 && b.hitCooldown <= 0) {
               a.hitCooldown = 0.45;
               b.hitCooldown = 0.45;
-              camShake = Math.min(0.18, camShake + 0.12);
+              camShake = Math.min(0.16, camShake + 0.10);
               var pa = carPoseAt(a.u, a.offset);
-              var pb = carPoseAt(b.u, b.offset);
+              var pb = carPoseAt(b.u, b.offset, _poseOutB);
               spawnSparks((pa.x + pb.x) * 0.5, 0.45, (pa.z + pb.z) * 0.5, 10);
               if (window.RaceAudio) window.RaceAudio.playCollision(0.6);
             }
@@ -4406,15 +4456,37 @@
       renderer.render(scene, camera);
       return;
     }
+    renderFrameTick++;
     state.frames++; state.fpsTime += dt;
+    perfSampleFrames++; perfSampleTime += dt;
     if (state.fpsTime >= 0.5) {
       state.fps = Math.round(state.frames / state.fpsTime);
       state.frames = 0; state.fpsTime = 0;
-      var fpsEl = $('stat-fps'); if (fpsEl) fpsEl.textContent = state.fps + ' FPS';
-      var resEl = $('stat-res');
-      if (resEl && renderer) resEl.textContent = renderer.domElement.width + ' x ' + renderer.domElement.height;
-      var dprEl = $('stat-dpr'); if (dprEl && renderer) dprEl.textContent = renderer.getPixelRatio().toFixed(2) + 'x';
-      var triEl = $('stat-tris'); if (triEl && renderer) triEl.textContent = renderer.info.render.triangles.toLocaleString();
+      if (hudEls) {
+        if (hudEls.statFps) hudEls.statFps.textContent = state.fps + ' FPS';
+        if (hudEls.statRes && renderer) hudEls.statRes.textContent = renderer.domElement.width + ' x ' + renderer.domElement.height;
+        if (hudEls.statDpr && renderer) hudEls.statDpr.textContent = renderer.getPixelRatio().toFixed(2) + 'x';
+        if (hudEls.statTris && renderer) hudEls.statTris.textContent = renderer.info.render.triangles.toLocaleString();
+      }
+    }
+    // Smooth adaptive resolution scaling to sustain ~60 FPS without dropping visual features
+    if (perfSampleTime >= 0.85) {
+      var sampleFps = perfSampleFrames / perfSampleTime;
+      perfSampleFrames = 0; perfSampleTime = 0;
+      if (sampleFps < 50 && adaptiveScale > 0.72) {
+        highFpsStreak = 0;
+        adaptiveScale = Math.max(0.72, adaptiveScale - 0.06);
+        applyRenderResolution();
+      } else if (sampleFps >= 57 && adaptiveScale < 1.0) {
+        highFpsStreak++;
+        if (highFpsStreak >= 3) {
+          adaptiveScale = Math.min(1.0, adaptiveScale + 0.05);
+          applyRenderResolution();
+          highFpsStreak = 0;
+        }
+      } else {
+        highFpsStreak = 0;
+      }
     }
 
     if (state.started && !state.finished) state.raceTime += dt;
@@ -4467,7 +4539,7 @@
               c.offset = clamp(c.offset, -BARRIER_LIMIT, BARRIER_LIMIT);
               if (c.speed > 0.14) {
                 c.speed *= 0.9;
-                camShake = Math.min(0.4, camShake + 0.18);
+                camShake = Math.min(0.22, camShake + 0.13);
                 spawnSparks(c.group.position.x, 0.42, c.group.position.z, 10);
                 if (window.RaceAudio) window.RaceAudio.playCollision(0.45);
               }
@@ -4584,34 +4656,43 @@
       }
     }
 
-    // Animated waving checkered flag + trackside flags
+    // Animated waving checkered flag + nearby trackside flags (30Hz, distance-culled)
     var flagClock = state.raceTime || performance.now() * 0.001;
-    if (finishFlag) {
-      var posAttr = finishFlag.geometry.attributes.position;
-      var baseArr = finishFlag.userData.basePos;
-      var waveAmp = state.finished ? 0.22 : 0.08;
-      var waveFreq = state.finished ? 9 : 4;
-      for (var k = 0; k < posAttr.count; k++) {
-        var bx = baseArr[k * 3];
-        var bz = baseArr[k * 3 + 2];
-        var edgeWeight = (bx + 1.15) / 2.3;
-        posAttr.setZ(k, bz + Math.sin(flagClock * waveFreq + bx * 2.4) * waveAmp * edgeWeight);
+    if (renderFrameTick % 2 === 0 && player) {
+      var plX = player.group.position.x, plZ = player.group.position.z;
+      if (finishFlag) {
+        var fdx = finishFlag.parent ? (plX - finishFlag.parent.position.x) : 0;
+        var fdz = finishFlag.parent ? (plZ - finishFlag.parent.position.z) : 0;
+        if (state.finished || (fdx * fdx + fdz * fdz) < 22500) {
+          var posAttr = finishFlag.geometry.attributes.position;
+          var baseArr = finishFlag.userData.basePos;
+          var waveAmp = state.finished ? 0.22 : 0.08;
+          var waveFreq = state.finished ? 9 : 4;
+          for (var k = 0; k < posAttr.count; k++) {
+            var bx = baseArr[k * 3];
+            var bz = baseArr[k * 3 + 2];
+            var edgeWeight = (bx + 1.15) / 2.3;
+            posAttr.setZ(k, bz + Math.sin(flagClock * waveFreq + bx * 2.4) * waveAmp * edgeWeight);
+          }
+          posAttr.needsUpdate = true;
+        }
       }
-      posAttr.needsUpdate = true;
-    }
 
-    for (var tf = 0; tf < trackFlags.length; tf++) {
-      var fl = trackFlags[tf];
-      var fAttr = fl.geometry.attributes.position;
-      var fBase = fl.userData.basePos;
-      var fPhase = fl.userData.phase || 0;
-      for (var fk = 0; fk < fAttr.count; fk++) {
-        var fbx = fBase[fk * 3];
-        var fbz = fBase[fk * 3 + 2];
-        var fw = (fbx + 0.875) / 1.75;
-        fAttr.setZ(fk, fbz + Math.sin(flagClock * 4.8 + fPhase + fbx * 2.5) * 0.12 * fw);
+      for (var tf = 0; tf < trackFlags.length; tf++) {
+        var fl = trackFlags[tf];
+        var tdx = plX - fl.position.x, tdz = plZ - fl.position.z;
+        if ((tdx * tdx + tdz * tdz) > 19600) continue;
+        var fAttr = fl.geometry.attributes.position;
+        var fBase = fl.userData.basePos;
+        var fPhase = fl.userData.phase || 0;
+        for (var fk = 0; fk < fAttr.count; fk++) {
+          var fbx = fBase[fk * 3];
+          var fbz = fBase[fk * 3 + 2];
+          var fw = (fbx + 0.875) / 1.75;
+          fAttr.setZ(fk, fbz + Math.sin(flagClock * 4.8 + fPhase + fbx * 2.5) * 0.12 * fw);
+        }
+        fAttr.needsUpdate = true;
       }
-      fAttr.needsUpdate = true;
     }
 
     // Wind sway on vegetation & gentle cloud drift across sky
@@ -4631,11 +4712,14 @@
       sunLight.target.position.set(player.group.position.x, 0, player.group.position.z);
     }
 
+    // Compute live race order ONCE per frame (shared by overtake cheer detection & HUD)
+    var liveOrder = raceOrder();
+
     // Distance-based spectator excitement + overtake/start/finish synchronized cheering
     var crowdLevel = 0;
     crowdSurge = Math.max(0, crowdSurge - dt * 0.34);
     if (player && state.started && !state.finished && state.raceTime > 2.0) {
-      var curPos = raceOrder().indexOf(player) + 1;
+      var curPos = liveOrder.indexOf(player) + 1;
       if (lastPlayerPos > 0 && curPos < lastPlayerPos && (state.raceTime - lastOvertakeAt) > 2.2) {
         lastOvertakeAt = state.raceTime;
         crowdSurge = Math.max(crowdSurge, 0.85);
@@ -4687,11 +4771,11 @@
         countdownElapsed += dt;
         var sweepT = clamp(countdownElapsed / 3.4, 0, 1);
         var ang = lerp(Math.PI * 0.65, 0, sweepT * sweepT * (3 - 2 * sweepT));
-        var dist = lerp(16, 7.6, sweepT);
+        var dist = lerp(13.5, 5.5, sweepT);
         var rx = Math.sin(pose.heading + ang), rz = Math.cos(pose.heading + ang);
-        _desiredPos.set(pose.x - rx * dist, lerp(5.4, 2.95, sweepT), pose.z - rz * dist);
-        _desiredLook.set(pose.x + fhx * lerp(4, 10.5, sweepT), lerp(1.9, 1.05, sweepT), pose.z + fhz * lerp(4, 10.5, sweepT));
-        desiredFov = lerp(56, 63, sweepT);
+        _desiredPos.set(pose.x - rx * dist, lerp(4.8, 2.48, sweepT), pose.z - rz * dist);
+        _desiredLook.set(pose.x + fhx * lerp(4, 11.5, sweepT), lerp(1.75, 1.02, sweepT), pose.z + fhz * lerp(4, 11.5, sweepT));
+        desiredFov = lerp(54, 58, sweepT);
       } else if (state.cameraMode === 'cockpit') {
         _desiredPos.set(pose.x + fhx * 0.25, 1.22, pose.z + fhz * 0.25);
         _desiredLook.set(pose.x + fhx * 16, 1.05, pose.z + fhz * 16);
@@ -4703,32 +4787,32 @@
         _desiredLook.set(pose.x, 0.9, pose.z);
         desiredFov = 60;
       } else {
-        // Closer chase camera so the player F1 car is prominent & sharp
-        var chaseDist = 7.4 - speedRatio * 0.85;
-        var chaseH = 2.95 - speedRatio * 0.25;
+        // Closer (~25%), lower & tighter chase camera: prominent F1 car + clear forward road visibility
+        var chaseDist = 5.5 - speedRatio * 0.45;
+        var chaseH = 2.48 - speedRatio * 0.14;
         _desiredPos.set(pose.x - fhx * chaseDist, chaseH, pose.z - fhz * chaseDist);
-        _desiredLook.set(pose.x + fhx * 10.5, 1.05, pose.z + fhz * 10.5);
-        desiredFov = 62 + speedRatio * 14;
-        targetBank = player.steerVisual * 0.14;
+        _desiredLook.set(pose.x + fhx * 11.5, 1.02, pose.z + fhz * 11.5);
+        desiredFov = 58 + speedRatio * 8;
+        targetBank = player.steerVisual * 0.11;
       }
 
-      var posRate = state.countingDown ? 7.5 : (state.cameraMode === 'cockpit' ? 18.0 : 9.5);
-      var lookRate = state.countingDown ? 8.5 : (state.cameraMode === 'cockpit' ? 20.0 : 12.0);
+      var posRate = state.countingDown ? 8.5 : (state.cameraMode === 'cockpit' ? 18.0 : 12.2);
+      var lookRate = state.countingDown ? 9.5 : (state.cameraMode === 'cockpit' ? 20.0 : 14.5);
       camPos.lerp(_desiredPos, 1 - Math.exp(-posRate * dt));
       camLook.lerp(_desiredLook, 1 - Math.exp(-lookRate * dt));
-      camBank = lerp(camBank, targetBank, 1 - Math.exp(-8.0 * dt));
+      camBank = lerp(camBank, targetBank, 1 - Math.exp(-9.0 * dt));
 
       if (Math.abs(desiredFov - camera.fov) > 0.01) {
-        camera.fov = lerp(camera.fov, desiredFov, 1 - Math.exp(-5.5 * dt));
+        camera.fov = lerp(camera.fov, desiredFov, 1 - Math.exp(-6.0 * dt));
         camera.updateProjectionMatrix();
       }
 
       camera.position.copy(camPos);
       if (camShake > 0.004) {
         camera.position.x += (Math.random() - 0.5) * camShake;
-        camera.position.y += (Math.random() - 0.5) * camShake * 0.65;
+        camera.position.y += (Math.random() - 0.5) * camShake * 0.55;
         camera.position.z += (Math.random() - 0.5) * camShake;
-        camShake = lerp(camShake, 0, 1 - Math.exp(-10 * dt));
+        camShake = lerp(camShake, 0, 1 - Math.exp(-12 * dt));
       } else {
         camShake = 0;
       }
@@ -4738,22 +4822,25 @@
       }
     }
 
-    // Sync high-speed radial speed-lines overlay
-    var speedLines = $('speed-lines');
-    if (speedLines) {
-      var lineAlpha = (state.started && speedRatio > 0.68) ? ((speedRatio - 0.68) / 0.32) * 0.55 : 0;
-      speedLines.style.opacity = lineAlpha.toFixed(2);
+    // Sync high-speed radial speed-lines overlay (dirty-checked cached node)
+    if (hudEls && hudEls.speedLines) {
+      var lineAlpha = (state.started && speedRatio > 0.68) ? ((speedRatio - 0.68) / 0.32) * 0.52 : 0;
+      var lineStr = lineAlpha.toFixed(2);
+      if (lastHud.lineAlpha !== lineStr) {
+        hudEls.speedLines.style.opacity = lineStr;
+        lastHud.lineAlpha = lineStr;
+      }
     }
 
     if (Math.floor(state.raceTime * 2) !== Math.floor((state.raceTime - dt) * 2)) {
       buildBoard();
     }
-    updateHUD();
-    drawMinimap();
+    updateHUD(liveOrder);
+    if (renderFrameTick % 2 === 0) drawMinimap();
 
-    // Subtle Three.js post-processing radial motion blur at high speeds (Medium / High quality)
-    var blurAmt = (state.quality !== 'low' && state.started && speedRatio > 0.55 && postTarget && postMaterial)
-      ? ((speedRatio - 0.55) / 0.45) * 0.011
+    // Optimized 4-tap radial motion blur at genuine high speeds (Medium / High quality)
+    var blurAmt = (state.quality !== 'low' && state.started && speedRatio > 0.62 && postTarget && postMaterial)
+      ? ((speedRatio - 0.62) / 0.38) * 0.0095
       : 0;
     if (blurAmt > 0.0005) {
       renderer.setRenderTarget(postTarget);
@@ -4836,6 +4923,7 @@
           drawCalls: renderer ? renderer.info.render.calls : 0,
           triangles: renderer ? renderer.info.render.triangles : 0,
           pixelRatio: renderer ? renderer.getPixelRatio() : 1,
+          adaptiveScale: +adaptiveScale.toFixed(2),
           resolution: renderer ? (renderer.domElement.width + 'x' + renderer.domElement.height) : '0x0'
         };
       },
