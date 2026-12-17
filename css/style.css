@@ -1762,3 +1762,2041 @@ table.board tr.you td {
     text-align: center;
   }
 }
+
+
+/* ============================================================================
+   Motorsport UI Animations, Light Sweeps, Selection Indicators & Launch Wipe
+   GPU-friendly (transform / opacity only) for smooth 60 FPS gameplay.
+   ============================================================================ */
+
+/* Smooth screen entrance curve */
+.screen {
+  transition: opacity .3s cubic-bezier(.22, 1, .36, 1),
+    transform .34s cubic-bezier(.22, 1, .36, 1),
+    visibility .3s ease;
+}
+
+.screen .sub-shell {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity .32s cubic-bezier(.22, 1, .36, 1) .04s,
+    transform .34s cubic-bezier(.22, 1, .36, 1) .04s;
+}
+
+.screen.active .sub-shell {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Racing light-sweep shimmer on interactive buttons */
+.menu-btn,
+.top-utility-btn,
+button.action,
+.pause-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.menu-btn::after,
+.top-utility-btn::after,
+button.action::after,
+.pause-btn::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -55%;
+  width: 42%;
+  height: 140%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  transform: skewX(-24deg) translateX(0);
+  opacity: 0;
+}
+
+.menu-btn:hover::after,
+.top-utility-btn:hover::after,
+button.action:hover::after,
+.pause-btn:hover::after {
+  opacity: 1;
+  animation: racingLightSweep .58s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+@keyframes racingLightSweep {
+  0% {
+    transform: skewX(-24deg) translateX(0);
+    opacity: 0;
+  }
+
+  20% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: skewX(-24deg) translateX(460%);
+    opacity: 0;
+  }
+}
+
+/* Subtle red motorsport hover glow & crisp elevation */
+.top-utility-btn:hover,
+.pause-btn:hover {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(225, 6, 0, 0.24);
+}
+
+button.action {
+  transition: transform .16s cubic-bezier(.2, .8, .2, 1),
+    border-color .18s ease,
+    box-shadow .18s ease,
+    filter .18s ease;
+}
+
+button.action:hover {
+  transform: translateY(-1px);
+  border-color: rgba(225, 6, 0, 0.65);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), 0 0 16px rgba(225, 6, 0, 0.2);
+}
+
+button.action.primary:hover {
+  border-color: #ff4b40;
+  box-shadow: 0 8px 22px rgba(225, 6, 0, 0.42), 0 0 22px rgba(225, 6, 0, 0.28);
+}
+
+/* Tactile press / click scaling across all buttons & selection cards */
+.menu-start-btn:active {
+  transform: translateY(0) scale(0.975);
+}
+
+.menu-btn:active,
+.top-utility-btn:active,
+button.action:active,
+.pause-btn:active,
+.choice-card:active,
+.swatch:active,
+.avatar-card:active {
+  transform: scale(0.97);
+}
+
+/* Motorsport-inspired animated selection indicators */
+.choice-card,
+.swatch,
+.avatar-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1),
+    border-color .18s ease,
+    background .18s ease,
+    box-shadow .2s ease;
+}
+
+.choice-card:hover,
+.swatch:hover,
+.avatar-card:hover {
+  border-color: rgba(225, 6, 0, 0.58);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 16px rgba(225, 6, 0, 0.16);
+}
+
+.choice-card::before,
+.swatch::before,
+.avatar-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, #ff5b4d, var(--red), #ff5b4d);
+  transform: scaleY(0);
+  transform-origin: center;
+  opacity: 0;
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1), opacity .22s ease;
+}
+
+.choice-card.selected::before,
+.swatch.selected::before,
+.avatar-card.selected::before {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.choice-card.selected,
+.swatch.selected,
+.avatar-card.selected {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44), 0 0 18px rgba(225, 6, 0, 0.28);
+}
+
+.screen.active .choice-card.selected::before,
+.screen.active .swatch.selected::before,
+.screen.active .avatar-card.selected::before {
+  animation: selectedPulseBar 2.2s ease-in-out infinite;
+}
+
+@keyframes selectedPulseBar {
+
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Pause & Results overlay smooth card entrance */
+.pause-overlay .pause-card,
+.results-overlay .results-card {
+  transform: translateY(14px) scale(0.97);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .26s ease;
+}
+
+.pause-overlay.show .pause-card,
+.results-overlay.show .results-card {
+  transform: translateY(0) scale(1);
+}
+
+/* ============================================================================
+   Racing-Themed Loading Overlay (Start Race & Return to Menu)
+   Lightweight, GPU-composited (transform / opacity only), fullscreen-safe,
+   and completely idle (animations stopped) when hidden.
+   ============================================================================ */
+.race-loader {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(225, 6, 0, 0.2) 0%, rgba(11, 14, 22, 0.96) 56%, rgba(6, 8, 13, 0.99) 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity .26s cubic-bezier(.22, 1, .36, 1), visibility .26s ease;
+}
+
+html:fullscreen .race-loader,
+html:-webkit-full-screen .race-loader {
+  width: 100%;
+  height: 100%;
+}
+
+.race-loader.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.race-loader.leaving {
+  opacity: 0;
+  visibility: visible;
+  pointer-events: none;
+}
+
+/* Full-screen Moving Racing Speed Lines */
+.loader-speed-lines {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.loader-speed-lines .sl {
+  position: absolute;
+  left: 0;
+  width: 34vw;
+  min-width: 180px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(225, 6, 0, 0.85) 35%, rgba(255, 255, 255, 0.9) 55%, transparent);
+  opacity: 0;
+  transform: translate3d(115vw, 0, 0);
+}
+
+.loader-speed-lines .sl-1 {
+  top: 18%;
+  height: 2px;
+  width: 30vw;
+}
+
+.loader-speed-lines .sl-2 {
+  top: 31%;
+  height: 3px;
+  width: 42vw;
+}
+
+.loader-speed-lines .sl-3 {
+  top: 46%;
+  height: 1.5px;
+  width: 26vw;
+}
+
+.loader-speed-lines .sl-4 {
+  top: 58%;
+  height: 2.5px;
+  width: 38vw;
+}
+
+.loader-speed-lines .sl-5 {
+  top: 72%;
+  height: 2px;
+  width: 32vw;
+}
+
+.loader-speed-lines .sl-6 {
+  top: 84%;
+  height: 1.5px;
+  width: 24vw;
+}
+
+.race-loader.active .sl,
+.race-loader.leaving .sl {
+  animation: loaderSpeedStreak .78s linear infinite;
+}
+
+.race-loader.active .sl-1,
+.race-loader.leaving .sl-1 {
+  animation-duration: .72s;
+  animation-delay: -.10s;
+}
+
+.race-loader.active .sl-2,
+.race-loader.leaving .sl-2 {
+  animation-duration: .58s;
+  animation-delay: -.34s;
+}
+
+.race-loader.active .sl-3,
+.race-loader.leaving .sl-3 {
+  animation-duration: .84s;
+  animation-delay: -.52s;
+}
+
+.race-loader.active .sl-4,
+.race-loader.leaving .sl-4 {
+  animation-duration: .64s;
+  animation-delay: -.22s;
+}
+
+.race-loader.active .sl-5,
+.race-loader.leaving .sl-5 {
+  animation-duration: .76s;
+  animation-delay: -.46s;
+}
+
+.race-loader.active .sl-6,
+.race-loader.leaving .sl-6 {
+  animation-duration: .68s;
+  animation-delay: -.05s;
+}
+
+@keyframes loaderSpeedStreak {
+  0% {
+    transform: translate3d(110vw, 0, 0);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: .72;
+  }
+
+  85% {
+    opacity: .55;
+  }
+
+  100% {
+    transform: translate3d(-48vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+/* Central Telemetry Loading Card */
+.loader-card {
+  position: relative;
+  z-index: 2;
+  width: min(500px, 92vw);
+  padding: 28px 30px 26px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(19, 23, 34, 0.94), rgba(10, 13, 20, 0.97));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: 3px solid var(--red);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), 0 0 42px rgba(225, 6, 0, 0.18);
+  text-align: center;
+  transform: translateY(10px) scale(0.97);
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1);
+}
+
+.race-loader.active .loader-card {
+  transform: translateY(0) scale(1);
+}
+
+.loader-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 2.6px;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+
+.loader-slash {
+  display: inline-block;
+  width: 22px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--red), #ff5b4d);
+  transform: skewX(-24deg);
+  box-shadow: 0 0 12px rgba(225, 6, 0, 0.65);
+}
+
+/* Animated F1 Car & Scrolling Track Stage */
+.loader-track-stage {
+  position: relative;
+  width: 100%;
+  height: 92px;
+  margin: 4px 0 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 95%, rgba(225, 6, 0, 0.18), rgba(8, 11, 17, 0.72) 70%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.loader-car-wrap {
+  position: relative;
+  width: 210px;
+  height: 66px;
+  margin-bottom: 4px;
+  z-index: 2;
+}
+
+.race-loader.active .loader-car-wrap,
+.race-loader.leaving .loader-car-wrap {
+  animation: loaderCarDrive 1.35s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.race-loader.boot-loading.active .loader-car-wrap,
+.race-loader.boot-loading.leaving .loader-car-wrap {
+  animation-duration: 2.55s;
+}
+
+@keyframes loaderCarDrive {
+  0% {
+    transform: translate3d(-44px, 0, 0);
+    opacity: 0.75;
+  }
+
+  25% {
+    transform: translate3d(-4px, -1.2px, 0);
+    opacity: 1;
+  }
+
+  55% {
+    transform: translate3d(4px, 0.8px, 0);
+    opacity: 1;
+  }
+
+  80% {
+    transform: translate3d(12px, -0.8px, 0);
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate3d(46px, 0, 0);
+    opacity: 1;
+  }
+}
+
+.loader-car-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.65));
+}
+
+.loader-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.race-loader.active .loader-wheel,
+.race-loader.leaving .loader-wheel {
+  animation: loaderWheelSpin .22s linear infinite;
+}
+
+@keyframes loaderWheelSpin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loader-exhaust {
+  position: absolute;
+  left: -26px;
+  bottom: 16px;
+  width: 44px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(270deg, rgba(255, 166, 43, 0.9), rgba(225, 6, 0, 0.7) 45%, transparent);
+  filter: blur(2px);
+  opacity: 0;
+}
+
+.race-loader.active .loader-exhaust,
+.race-loader.leaving .loader-exhaust {
+  animation: loaderExhaustPulse .18s ease-in-out infinite alternate;
+}
+
+@keyframes loaderExhaustPulse {
+  from {
+    opacity: .45;
+    transform: scaleX(0.75);
+  }
+
+  to {
+    opacity: .95;
+    transform: scaleX(1.18);
+  }
+}
+
+.loader-road {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  background: linear-gradient(180deg, rgba(38, 46, 66, 0.5), rgba(11, 14, 20, 0.95));
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.loader-road-dashes {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 200%;
+  height: 3px;
+  background: repeating-linear-gradient(90deg,
+      rgba(225, 6, 0, 0.85) 0px,
+      rgba(225, 6, 0, 0.85) 22px,
+      transparent 22px,
+      transparent 38px,
+      rgba(242, 244, 248, 0.55) 38px,
+      rgba(242, 244, 248, 0.55) 60px,
+      transparent 60px,
+      transparent 76px);
+}
+
+.race-loader.active .loader-road-dashes,
+.race-loader.leaving .loader-road-dashes {
+  animation: loaderRoadScroll .34s linear infinite;
+}
+
+@keyframes loaderRoadScroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(-76px, 0, 0);
+  }
+}
+
+/* Status Headline & Telemetry Progress Bar */
+.loader-status {
+  font-size: clamp(16px, 2.5vw, 20px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1.8px;
+  color: #f8fafc;
+  text-transform: uppercase;
+  text-shadow: 0 2px 14px rgba(225, 6, 0, 0.35);
+  margin-bottom: 14px;
+}
+
+.loader-progress-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+.loader-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b80500, var(--red) 45%, #ff5b4d 88%, #ffffff);
+  box-shadow: 0 0 18px rgba(225, 6, 0, 0.72);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.race-loader.active .loader-progress-fill {
+  animation: loaderProgressFill 1.15s cubic-bezier(.25, .85, .35, 1) forwards;
+}
+
+.race-loader.js-progress .loader-progress-fill {
+  animation: none !important;
+}
+
+.race-loader.leaving .loader-progress-fill {
+  transform: scaleX(1);
+}
+
+@keyframes loaderProgressFill {
+  0% {
+    transform: scaleX(0.03);
+  }
+
+  35% {
+    transform: scaleX(0.46);
+  }
+
+  72% {
+    transform: scaleX(0.82);
+  }
+
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.loader-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.loader-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.loader-pct {
+  font-size: 12.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.6px;
+  color: #f8fafc;
+  text-shadow: 0 0 12px rgba(225, 6, 0, 0.55);
+  min-width: 38px;
+  text-align: right;
+}
+
+.loader-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.loader-dots i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+  opacity: 0.25;
+}
+
+.race-loader.active .loader-dots i {
+  animation: loaderDotPulse .9s ease-in-out infinite;
+}
+
+.race-loader.active .loader-dots i:nth-child(2) {
+  animation-delay: .18s;
+}
+
+.race-loader.active .loader-dots i:nth-child(3) {
+  animation-delay: .36s;
+}
+
+@keyframes loaderDotPulse {
+
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@media (max-width: 600px) {
+  .loader-card {
+    padding: 22px 18px 20px;
+  }
+
+  .loader-car-wrap {
+    width: 176px;
+    height: 56px;
+  }
+
+  .loader-track-stage {
+    height: 80px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .menu-btn:hover::after,
+  .top-utility-btn:hover::after,
+  button.action:hover::after,
+  .pause-btn:hover::after,
+  .screen.active .choice-card.selected::before,
+  .screen.active .swatch.selected::before,
+  .screen.active .avatar-card.selected::before,
+  .race-loader.active .sl,
+  .race-loader.leaving .sl,
+  .race-loader.active .loader-car-wrap,
+  .race-loader.leaving .loader-car-wrap,
+  .race-loader.active .loader-wheel,
+  .race-loader.leaving .loader-wheel,
+  .race-loader.active .loader-exhaust,
+  .race-loader.leaving .loader-exhaust,
+  .race-loader.active .loader-road-dashes,
+  .race-loader.leaving .loader-road-dashes,
+  .race-loader.active .loader-dots i {
+    animation: none !important;
+  }
+
+  .race-loader.active .loader-progress-fill {
+    animation: none !important;
+    transform: scaleX(1);
+    transition: transform .35s ease;
+  }
+
+  .screen,
+  .screen .sub-shell {
+    transition: opacity .15s ease !important;
+    transform: none !important;
+  }
+}
+
+
+/* ============================================================================
+   Motorsport UI Animations, Light Sweeps, Selection Indicators & Launch Wipe
+   GPU-friendly (transform / opacity only) for smooth 60 FPS gameplay.
+   ============================================================================ */
+
+/* Smooth screen entrance curve */
+.screen {
+  transition: opacity .3s cubic-bezier(.22, 1, .36, 1),
+    transform .34s cubic-bezier(.22, 1, .36, 1),
+    visibility .3s ease;
+}
+
+.screen .sub-shell {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity .32s cubic-bezier(.22, 1, .36, 1) .04s,
+    transform .34s cubic-bezier(.22, 1, .36, 1) .04s;
+}
+
+.screen.active .sub-shell {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Racing light-sweep shimmer on interactive buttons */
+.menu-btn,
+.top-utility-btn,
+button.action,
+.pause-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.menu-btn::after,
+.top-utility-btn::after,
+button.action::after,
+.pause-btn::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -55%;
+  width: 42%;
+  height: 140%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  transform: skewX(-24deg) translateX(0);
+  opacity: 0;
+}
+
+.menu-btn:hover::after,
+.top-utility-btn:hover::after,
+button.action:hover::after,
+.pause-btn:hover::after {
+  opacity: 1;
+  animation: racingLightSweep .58s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+@keyframes racingLightSweep {
+  0% {
+    transform: skewX(-24deg) translateX(0);
+    opacity: 0;
+  }
+
+  20% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: skewX(-24deg) translateX(460%);
+    opacity: 0;
+  }
+}
+
+/* Subtle red motorsport hover glow & crisp elevation */
+.top-utility-btn:hover,
+.pause-btn:hover {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(225, 6, 0, 0.24);
+}
+
+button.action {
+  transition: transform .16s cubic-bezier(.2, .8, .2, 1),
+    border-color .18s ease,
+    box-shadow .18s ease,
+    filter .18s ease;
+}
+
+button.action:hover {
+  transform: translateY(-1px);
+  border-color: rgba(225, 6, 0, 0.65);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), 0 0 16px rgba(225, 6, 0, 0.2);
+}
+
+button.action.primary:hover {
+  border-color: #ff4b40;
+  box-shadow: 0 8px 22px rgba(225, 6, 0, 0.42), 0 0 22px rgba(225, 6, 0, 0.28);
+}
+
+/* Tactile press / click scaling across all buttons & selection cards */
+.menu-start-btn:active {
+  transform: translateY(0) scale(0.975);
+}
+
+.menu-btn:active,
+.top-utility-btn:active,
+button.action:active,
+.pause-btn:active,
+.choice-card:active,
+.swatch:active,
+.avatar-card:active {
+  transform: scale(0.97);
+}
+
+/* Motorsport-inspired animated selection indicators */
+.choice-card,
+.swatch,
+.avatar-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1),
+    border-color .18s ease,
+    background .18s ease,
+    box-shadow .2s ease;
+}
+
+.choice-card:hover,
+.swatch:hover,
+.avatar-card:hover {
+  border-color: rgba(225, 6, 0, 0.58);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 16px rgba(225, 6, 0, 0.16);
+}
+
+.choice-card::before,
+.swatch::before,
+.avatar-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, #ff5b4d, var(--red), #ff5b4d);
+  transform: scaleY(0);
+  transform-origin: center;
+  opacity: 0;
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1), opacity .22s ease;
+}
+
+.choice-card.selected::before,
+.swatch.selected::before,
+.avatar-card.selected::before {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.choice-card.selected,
+.swatch.selected,
+.avatar-card.selected {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44), 0 0 18px rgba(225, 6, 0, 0.28);
+}
+
+.screen.active .choice-card.selected::before,
+.screen.active .swatch.selected::before,
+.screen.active .avatar-card.selected::before {
+  animation: selectedPulseBar 2.2s ease-in-out infinite;
+}
+
+@keyframes selectedPulseBar {
+
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Pause & Results overlay smooth card entrance */
+.pause-overlay .pause-card,
+.results-overlay .results-card {
+  transform: translateY(14px) scale(0.97);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .26s ease;
+}
+
+.pause-overlay.show .pause-card,
+.results-overlay.show .results-card {
+  transform: translateY(0) scale(1);
+}
+
+/* ============================================================================
+   Racing-Themed Loading Overlay (Start Race & Return to Menu)
+   Lightweight, GPU-composited (transform / opacity only), fullscreen-safe,
+   and completely idle (animations stopped) when hidden.
+   ============================================================================ */
+.race-loader {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(225, 6, 0, 0.2) 0%, rgba(11, 14, 22, 0.96) 56%, rgba(6, 8, 13, 0.99) 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity .26s cubic-bezier(.22, 1, .36, 1), visibility .26s ease;
+}
+
+html:fullscreen .race-loader,
+html:-webkit-full-screen .race-loader {
+  width: 100%;
+  height: 100%;
+}
+
+.race-loader.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.race-loader.leaving {
+  opacity: 0;
+  visibility: visible;
+  pointer-events: none;
+}
+
+/* Full-screen Moving Racing Speed Lines */
+.loader-speed-lines {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.loader-speed-lines .sl {
+  position: absolute;
+  left: 0;
+  width: 34vw;
+  min-width: 180px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(225, 6, 0, 0.85) 35%, rgba(255, 255, 255, 0.9) 55%, transparent);
+  opacity: 0;
+  transform: translate3d(115vw, 0, 0);
+}
+
+.loader-speed-lines .sl-1 {
+  top: 18%;
+  height: 2px;
+  width: 30vw;
+}
+
+.loader-speed-lines .sl-2 {
+  top: 31%;
+  height: 3px;
+  width: 42vw;
+}
+
+.loader-speed-lines .sl-3 {
+  top: 46%;
+  height: 1.5px;
+  width: 26vw;
+}
+
+.loader-speed-lines .sl-4 {
+  top: 58%;
+  height: 2.5px;
+  width: 38vw;
+}
+
+.loader-speed-lines .sl-5 {
+  top: 72%;
+  height: 2px;
+  width: 32vw;
+}
+
+.loader-speed-lines .sl-6 {
+  top: 84%;
+  height: 1.5px;
+  width: 24vw;
+}
+
+.race-loader.active .sl,
+.race-loader.leaving .sl {
+  animation: loaderSpeedStreak .78s linear infinite;
+}
+
+.race-loader.active .sl-1,
+.race-loader.leaving .sl-1 {
+  animation-duration: .72s;
+  animation-delay: -.10s;
+}
+
+.race-loader.active .sl-2,
+.race-loader.leaving .sl-2 {
+  animation-duration: .58s;
+  animation-delay: -.34s;
+}
+
+.race-loader.active .sl-3,
+.race-loader.leaving .sl-3 {
+  animation-duration: .84s;
+  animation-delay: -.52s;
+}
+
+.race-loader.active .sl-4,
+.race-loader.leaving .sl-4 {
+  animation-duration: .64s;
+  animation-delay: -.22s;
+}
+
+.race-loader.active .sl-5,
+.race-loader.leaving .sl-5 {
+  animation-duration: .76s;
+  animation-delay: -.46s;
+}
+
+.race-loader.active .sl-6,
+.race-loader.leaving .sl-6 {
+  animation-duration: .68s;
+  animation-delay: -.05s;
+}
+
+@keyframes loaderSpeedStreak {
+  0% {
+    transform: translate3d(110vw, 0, 0);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: .72;
+  }
+
+  85% {
+    opacity: .55;
+  }
+
+  100% {
+    transform: translate3d(-48vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+/* Central Telemetry Loading Card */
+.loader-card {
+  position: relative;
+  z-index: 2;
+  width: min(500px, 92vw);
+  padding: 28px 30px 26px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(19, 23, 34, 0.94), rgba(10, 13, 20, 0.97));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: 3px solid var(--red);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), 0 0 42px rgba(225, 6, 0, 0.18);
+  text-align: center;
+  transform: translateY(10px) scale(0.97);
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1);
+}
+
+.race-loader.active .loader-card {
+  transform: translateY(0) scale(1);
+}
+
+.loader-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 2.6px;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+
+.loader-slash {
+  display: inline-block;
+  width: 22px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--red), #ff5b4d);
+  transform: skewX(-24deg);
+  box-shadow: 0 0 12px rgba(225, 6, 0, 0.65);
+}
+
+/* Animated F1 Car & Scrolling Track Stage */
+.loader-track-stage {
+  position: relative;
+  width: 100%;
+  height: 92px;
+  margin: 4px 0 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 95%, rgba(225, 6, 0, 0.18), rgba(8, 11, 17, 0.72) 70%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.loader-car-wrap {
+  position: relative;
+  width: 210px;
+  height: 66px;
+  margin-bottom: 4px;
+  z-index: 2;
+}
+
+.race-loader.active .loader-car-wrap,
+.race-loader.leaving .loader-car-wrap {
+  animation: loaderCarDrive 1.35s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.race-loader.boot-loading.active .loader-car-wrap,
+.race-loader.boot-loading.leaving .loader-car-wrap {
+  animation-duration: 2.55s;
+}
+
+@keyframes loaderCarDrive {
+  0% {
+    transform: translate3d(-44px, 0, 0);
+    opacity: 0.75;
+  }
+
+  25% {
+    transform: translate3d(-4px, -1.2px, 0);
+    opacity: 1;
+  }
+
+  55% {
+    transform: translate3d(4px, 0.8px, 0);
+    opacity: 1;
+  }
+
+  80% {
+    transform: translate3d(12px, -0.8px, 0);
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate3d(46px, 0, 0);
+    opacity: 1;
+  }
+}
+
+.loader-car-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.65));
+}
+
+.loader-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.race-loader.active .loader-wheel,
+.race-loader.leaving .loader-wheel {
+  animation: loaderWheelSpin .22s linear infinite;
+}
+
+@keyframes loaderWheelSpin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loader-exhaust {
+  position: absolute;
+  left: -26px;
+  bottom: 16px;
+  width: 44px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(270deg, rgba(255, 166, 43, 0.9), rgba(225, 6, 0, 0.7) 45%, transparent);
+  filter: blur(2px);
+  opacity: 0;
+}
+
+.race-loader.active .loader-exhaust,
+.race-loader.leaving .loader-exhaust {
+  animation: loaderExhaustPulse .18s ease-in-out infinite alternate;
+}
+
+@keyframes loaderExhaustPulse {
+  from {
+    opacity: .45;
+    transform: scaleX(0.75);
+  }
+
+  to {
+    opacity: .95;
+    transform: scaleX(1.18);
+  }
+}
+
+.loader-road {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  background: linear-gradient(180deg, rgba(38, 46, 66, 0.5), rgba(11, 14, 20, 0.95));
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.loader-road-dashes {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 200%;
+  height: 3px;
+  background: repeating-linear-gradient(90deg,
+      rgba(225, 6, 0, 0.85) 0px,
+      rgba(225, 6, 0, 0.85) 22px,
+      transparent 22px,
+      transparent 38px,
+      rgba(242, 244, 248, 0.55) 38px,
+      rgba(242, 244, 248, 0.55) 60px,
+      transparent 60px,
+      transparent 76px);
+}
+
+.race-loader.active .loader-road-dashes,
+.race-loader.leaving .loader-road-dashes {
+  animation: loaderRoadScroll .34s linear infinite;
+}
+
+@keyframes loaderRoadScroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(-76px, 0, 0);
+  }
+}
+
+/* Status Headline & Telemetry Progress Bar */
+.loader-status {
+  font-size: clamp(16px, 2.5vw, 20px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1.8px;
+  color: #f8fafc;
+  text-transform: uppercase;
+  text-shadow: 0 2px 14px rgba(225, 6, 0, 0.35);
+  margin-bottom: 14px;
+}
+
+.loader-progress-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+.loader-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b80500, var(--red) 45%, #ff5b4d 88%, #ffffff);
+  box-shadow: 0 0 18px rgba(225, 6, 0, 0.72);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.race-loader.active .loader-progress-fill {
+  animation: loaderProgressFill 1.15s cubic-bezier(.25, .85, .35, 1) forwards;
+}
+
+.race-loader.js-progress .loader-progress-fill {
+  animation: none !important;
+}
+
+.race-loader.leaving .loader-progress-fill {
+  transform: scaleX(1);
+}
+
+@keyframes loaderProgressFill {
+  0% {
+    transform: scaleX(0.03);
+  }
+
+  35% {
+    transform: scaleX(0.46);
+  }
+
+  72% {
+    transform: scaleX(0.82);
+  }
+
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.loader-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.loader-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.loader-pct {
+  font-size: 12.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.6px;
+  color: #f8fafc;
+  text-shadow: 0 0 12px rgba(225, 6, 0, 0.55);
+  min-width: 38px;
+  text-align: right;
+}
+
+.loader-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.loader-dots i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+  opacity: 0.25;
+}
+
+.race-loader.active .loader-dots i {
+  animation: loaderDotPulse .9s ease-in-out infinite;
+}
+
+.race-loader.active .loader-dots i:nth-child(2) {
+  animation-delay: .18s;
+}
+
+.race-loader.active .loader-dots i:nth-child(3) {
+  animation-delay: .36s;
+}
+
+@keyframes loaderDotPulse {
+
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@media (max-width: 600px) {
+  .loader-card {
+    padding: 22px 18px 20px;
+  }
+
+  .loader-car-wrap {
+    width: 176px;
+    height: 56px;
+  }
+
+  .loader-track-stage {
+    height: 80px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .menu-btn:hover::after,
+  .top-utility-btn:hover::after,
+  button.action:hover::after,
+  .pause-btn:hover::after,
+  .screen.active .choice-card.selected::before,
+  .screen.active .swatch.selected::before,
+  .screen.active .avatar-card.selected::before,
+  .race-loader.active .sl,
+  .race-loader.leaving .sl,
+  .race-loader.active .loader-car-wrap,
+  .race-loader.leaving .loader-car-wrap,
+  .race-loader.active .loader-wheel,
+  .race-loader.leaving .loader-wheel,
+  .race-loader.active .loader-exhaust,
+  .race-loader.leaving .loader-exhaust,
+  .race-loader.active .loader-road-dashes,
+  .race-loader.leaving .loader-road-dashes,
+  .race-loader.active .loader-dots i {
+    animation: none !important;
+  }
+
+  .race-loader.active .loader-progress-fill {
+    animation: none !important;
+    transform: scaleX(1);
+    transition: transform .35s ease;
+  }
+
+  .screen,
+  .screen .sub-shell {
+    transition: opacity .15s ease !important;
+    transform: none !important;
+  }
+}
+
+
+/* ============================================================================
+   Cinematic Launch Intro Overlay (Plays Once Per Launch Over Live 3D Scene)
+   GPU-composited (transform / opacity only), Fullscreen-safe, zero idle cost.
+   ============================================================================ */
+
+/* Hide all gameplay HUD panels while the primary 3D canvas renders the intro */
+#screen-race.intro-mode .hud-tl,
+#screen-race.intro-mode .hud-tr,
+#screen-race.intro-mode .hud-bl,
+#screen-race.intro-mode .hud-leaderboard,
+#screen-race.intro-mode .joystick,
+#screen-race.intro-mode .start-lights,
+#screen-race.intro-mode .countdown,
+#screen-race.intro-mode .message,
+#screen-race.intro-mode .pause-overlay,
+#screen-race.intro-mode .results-overlay {
+  display: none !important;
+}
+
+.cinematic-intro {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 105;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .42s cubic-bezier(.22, 1, .36, 1), visibility .42s ease;
+}
+
+html:fullscreen .cinematic-intro,
+html:-webkit-full-screen .cinematic-intro {
+  width: 100%;
+  height: 100%;
+}
+
+.cinematic-intro.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.cinematic-intro.leaving {
+  opacity: 0;
+  visibility: visible;
+  pointer-events: none;
+}
+
+/* Opening black cinema curtain fade-in */
+.intro-curtain {
+  position: absolute;
+  inset: 0;
+  background: #06080e;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cinematic-intro.active .intro-curtain {
+  animation: introCurtainOpen .65s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+@keyframes introCurtainOpen {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Dramatic motorsport vignette & subtle sunlit/crimson lighting flare */
+.intro-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(6, 8, 14, 0.72) 100%),
+    linear-gradient(180deg, rgba(6, 8, 14, 0.55) 0%, transparent 18%, transparent 78%, rgba(6, 8, 14, 0.75) 100%);
+}
+
+.intro-lens-flare {
+  position: absolute;
+  top: -18%;
+  left: -12%;
+  width: 65vw;
+  height: 55vh;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(255, 196, 120, 0.24) 0%, rgba(225, 6, 0, 0.14) 42%, transparent 72%);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+.cinematic-intro.active .intro-lens-flare {
+  animation: introFlareSweep 7s ease-in-out forwards;
+}
+
+@keyframes introFlareSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-6%, 0, 0) scale(0.95);
+  }
+
+  20% {
+    opacity: 0.75;
+    transform: translate3d(18%, 4%, 0) scale(1.08);
+  }
+
+  55% {
+    opacity: 0.55;
+    transform: translate3d(42%, -3%, 0) scale(1.15);
+  }
+
+  85% {
+    opacity: 0.85;
+    transform: translate3d(25%, 2%, 0) scale(1.05);
+  }
+
+  100% {
+    opacity: 0.3;
+    transform: translate3d(35%, 0, 0) scale(1);
+  }
+}
+
+/* High-speed radial edge streaks peaking during Act 2 overtaking shot */
+.intro-speed-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    repeating-conic-gradient(from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0.08) 0deg 1.4deg,
+      transparent 1.4deg 11deg);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 48%, #000 92%);
+  mask-image: radial-gradient(circle at 50% 50%, transparent 48%, #000 92%);
+  transition: opacity .35s ease;
+}
+
+.intro-speed-glow.high-speed {
+  opacity: 0.65;
+}
+
+/* Crisp kinetic flash cut between camera acts */
+.intro-cut-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(108deg, transparent 22%, rgba(225, 6, 0, 0.42) 48%, rgba(255, 255, 255, 0.65) 51%, transparent 74%);
+}
+
+.intro-cut-flash.flash {
+  animation: introCutFlash .34s cubic-bezier(.16, 1, .3, 1) forwards;
+}
+
+@keyframes introCutFlash {
+  0% {
+    opacity: 0;
+    transform: translate3d(-45%, 0, 0);
+  }
+
+  28% {
+    opacity: 0.85;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(45%, 0, 0);
+  }
+}
+
+/* Widescreen cinema letterbox bars */
+.intro-letterbox {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(32px, 7.2vh, 66px);
+  background: #05070c;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.intro-letterbox.top {
+  top: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.intro-letterbox.bottom {
+  bottom: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Telemetry Shot Caption (Acts 0 - 2) */
+.intro-shot-caption {
+  position: absolute;
+  left: clamp(20px, 4.5vw, 54px);
+  bottom: clamp(54px, 11vh, 96px);
+  z-index: 6;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(10, 13, 20, 0.72);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 3px solid var(--red);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  transition: opacity .32s ease, transform .32s cubic-bezier(.22, 1, .36, 1);
+}
+
+.intro-shot-caption.hidden {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.intro-cap-tag {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 2.2px;
+  color: #ff5a52;
+  text-transform: uppercase;
+}
+
+.intro-cap-title {
+  display: block;
+  margin-top: 3px;
+  font-size: clamp(15px, 2vw, 20px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1px;
+  color: #f8fafc;
+}
+
+/* Animated "F1 GRAND PRIX" Logo Reveal Stage (Act 3) */
+.intro-logo-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(10, 13, 22, 0.68) 0%, rgba(6, 8, 14, 0.32) 60%, transparent 100%);
+  transition: opacity .35s ease;
+}
+
+.intro-logo-stage.show {
+  opacity: 1;
+}
+
+.intro-logo-bars {
+  display: inline-flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  transform: skewX(-24deg);
+}
+
+.intro-logo-bars span {
+  width: 26px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 18px rgba(225, 6, 0, 0.85);
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.intro-logo-bars span:nth-child(2) {
+  background: #ffffff;
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.75);
+}
+
+.intro-logo-stage.show .intro-logo-bars span {
+  animation: introBarReveal .45s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.intro-logo-stage.show .intro-logo-bars span:nth-child(2) {
+  animation-delay: .07s;
+}
+
+.intro-logo-stage.show .intro-logo-bars span:nth-child(3) {
+  animation-delay: .14s;
+}
+
+@keyframes introBarReveal {
+  0% {
+    opacity: 0;
+    transform: scaleX(0) translateX(-18px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scaleX(1) translateX(0);
+  }
+}
+
+.intro-logo-kicker {
+  font-size: clamp(11px, 1.4vw, 13px);
+  font-weight: 800;
+  letter-spacing: 4.5px;
+  color: #e2e8f0;
+  text-transform: uppercase;
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.intro-logo-stage.show .intro-logo-kicker {
+  animation: introFadeUp .45s cubic-bezier(.22, 1, .36, 1) .08s forwards;
+}
+
+.intro-logo-title {
+  position: relative;
+  overflow: hidden;
+  font-size: clamp(40px, 8.2vw, 94px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 2px;
+  line-height: 1.02;
+  color: #ffffff;
+  text-shadow: 0 12px 36px rgba(0, 0, 0, 0.82), 0 0 40px rgba(225, 6, 0, 0.35);
+  margin: 8px 0 12px;
+  padding: 2px 14px;
+  opacity: 0;
+  transform: scale(1.16);
+}
+
+.intro-logo-title span {
+  color: var(--red);
+  text-shadow: 0 0 34px rgba(225, 6, 0, 0.85);
+}
+
+.intro-logo-title::after {
+  content: "";
+  position: absolute;
+  top: -10%;
+  left: -45%;
+  width: 34%;
+  height: 120%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72), transparent);
+  transform: skewX(-24deg) translateX(0);
+  opacity: 0;
+}
+
+.intro-logo-stage.show .intro-logo-title {
+  animation: introTitleSlam .58s cubic-bezier(.16, 1, .3, 1) forwards;
+}
+
+.intro-logo-stage.show .intro-logo-title::after {
+  animation: introLogoSweep .75s cubic-bezier(.22, 1, .36, 1) .28s forwards;
+}
+
+@keyframes introTitleSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.18) translateY(10px);
+    letter-spacing: 8px;
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    letter-spacing: 2px;
+  }
+}
+
+@keyframes introLogoSweep {
+  0% {
+    opacity: 0;
+    transform: skewX(-24deg) translateX(0);
+  }
+
+  25% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: skewX(-24deg) translateX(520%);
+  }
+}
+
+.intro-logo-rule {
+  width: min(320px, 68vw);
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--red) 25%, #ffffff 50%, var(--red) 75%, transparent);
+  box-shadow: 0 0 20px rgba(225, 6, 0, 0.8);
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.intro-logo-stage.show .intro-logo-rule {
+  animation: introRuleExpand .55s cubic-bezier(.22, 1, .36, 1) .2s forwards;
+}
+
+@keyframes introRuleExpand {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes introFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Intro Controls (Skip Intro & Autoplay Audio Prompt) */
+.intro-controls {
+  position: absolute;
+  right: clamp(16px, 3.6vw, 40px);
+  bottom: clamp(48px, 9.6vh, 84px);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.intro-audio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 18, 28, 0.78);
+  backdrop-filter: blur(10px);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .25s ease, visibility .25s ease, border-color .18s ease, transform .16s ease;
+}
+
+.intro-audio-pill.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.intro-audio-pill:hover {
+  border-color: rgba(225, 6, 0, 0.75);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.intro-skip-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(135deg, rgba(225, 6, 0, 0.9), rgba(160, 8, 4, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 20px rgba(225, 6, 0, 0.35);
+  transition: transform .16s cubic-bezier(.2, .8, .2, 1), box-shadow .18s ease, filter .18s ease;
+}
+
+.intro-skip-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65), 0 0 28px rgba(225, 6, 0, 0.55);
+}
+
+.intro-skip-btn:active {
+  transform: scale(0.96);
+}
+
+/* Thin bottom cinematic progress track inside lower letterbox */
+.intro-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 9;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.intro-progress-bar {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--red), #ff5b4d, #ffffff);
+  box-shadow: 0 0 12px rgba(225, 6, 0, 0.85);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+@media (max-width: 640px) {
+  .intro-shot-caption {
+    left: 14px;
+    bottom: 92px;
+    padding: 8px 12px;
+  }
+
+  .intro-controls {
+    right: 14px;
+    bottom: 44px;
+    gap: 8px;
+  }
+
+  .intro-skip-btn {
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+
+  .intro-audio-pill {
+    padding: 7px 11px;
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .cinematic-intro.active .intro-curtain,
+  .cinematic-intro.active .intro-lens-flare,
+  .intro-cut-flash.flash,
+  .intro-logo-stage.show .intro-logo-bars span,
+  .intro-logo-stage.show .intro-logo-kicker,
+  .intro-logo-stage.show .intro-logo-title,
+  .intro-logo-stage.show .intro-logo-title::after,
+  .intro-logo-stage.show .intro-logo-rule {
+    animation: none !important;
+  }
+
+  .intro-logo-stage.show .intro-logo-bars span,
+  .intro-logo-stage.show .intro-logo-kicker,
+  .intro-logo-stage.show .intro-logo-title,
+  .intro-logo-stage.show .intro-logo-rule {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .intro-speed-glow.high-speed {
+    opacity: 0 !important;
+  }
+}

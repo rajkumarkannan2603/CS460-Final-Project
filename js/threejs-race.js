@@ -4291,7 +4291,10 @@
       var msg = $('race-message');
       if (msg) { msg.textContent = text; msg.classList.add('show'); }
       triggerConfetti(car.group.position);
-      if (window.RaceAudio) window.RaceAudio.playCelebration();
+      if (window.RaceAudio) {
+        if (window.RaceAudio.setMusicContext) window.RaceAudio.setMusicContext('results');
+        window.RaceAudio.playCelebration();
+      }
       resultsTimer = setTimeout(function () {
         if (state.inRaceView && state.finished) showResultsOverlay(car);
       }, 1250);
@@ -4446,10 +4449,340 @@
     }
   }
 
+  // ---------- Cinematic Launch Intro Choreography (Reuses Primary 3D Scene) ----------
+  var INTRO_DURATION = 7.0;
+  var introElapsed = 0;
+  var introLastStage = -1;
+  var introCallbacks = null;
+  var introSmokeTimer = 0;
+  var introGearFired = false;
+  var introSparkFired = false;
+  var introFinishedFired = false;
+
+  function smoothstep01(x) {
+    var t = clamp(x, 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function startIntro(callbacks) {
+    if (!scene || !renderer || !camera) {
+      if (callbacks && callbacks.onComplete) callbacks.onComplete();
+      return;
+    }
+    clearCountdown();
+    hideResultsOverlay();
+    setPaused(false);
+    state.started = false;
+    state.finished = false;
+    state.countingDown = false;
+    state.inRaceView = false;
+    state.introActive = true;
+
+    introElapsed = 0;
+    introLastStage = -1;
+    introCallbacks = callbacks || null;
+    introSmokeTimer = 0;
+    introGearFired = false;
+    introSparkFired = false;
+    introFinishedFired = false;
+
+    // Place hero car at the front of the grid & pack behind in cinematic formation
+    var list = activeCars();
+    var heroIdx = list.indexOf(player);
+    var gridSlot = 0;
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      c.group.visible = true;
+      c.finished = false;
+      c.speed = 0;
+      c.braking = false;
+      c.steerVisual = 0;
+      c.drsVisual = 0;
+      if (i === heroIdx) {
+        c.u = 0.990;
+        c.offset = 0.0;
+        c.introLead = 0.0;
+        c.introLane = 0.0;
+      } else {
+        gridSlot++;
+        var row = Math.ceil(gridSlot / 2);
+        var side = (gridSlot % 2 === 1) ? -3.1 : 3.1;
+        c.u = (0.990 - row * 0.0055 + 1) % 1;
+        c.offset = side;
+        c.introLead = (gridSlot <= 2) ? (gridSlot === 1 ? 0.0032 : -0.0022) : (-row * 0.0052);
+        c.introLane = side;
+      }
+      var gp = carPoseAt(c.u, c.offset);
+      c.group.position.set(gp.x, 0, gp.z);
+      c.group.rotation.set(0, gp.heading, 0);
+    }
+
+    onResize();
+    clock.getDelta(); // flush stale delta before first intro frame
+  }
+
+  function stopIntro() {
+    if (!state.introActive) return;
+    state.introActive = false;
+    introCallbacks = null;
+    resetCarsToGrid();
+    if (hudEls && hudEls.speedLines) {
+      hudEls.speedLines.style.opacity = '0';
+      lastHud.lineAlpha = '0';
+    }
+    if (camera) {
+      camera.fov = 60;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  function renderCinematicIntro(dt) {
+    renderFrameTick++;
+    introElapsed += dt;
+    var t = introElapsed;
+    var stage = t < 1.85 ? 0 : (t < 3.70 ? 1 : (t < 5.35 ? 2 : 3));
+
+    if (stage !== introLastStage) {
+      introLastStage = stage;
+      if (introCallbacks && introCallbacks.onStage) {
+        introCallbacks.onStage(stage, t, INTRO_DURATION);
+      }
+      if (window.RaceAudio) {
+        if (stage === 0 && window.RaceAudio.playIntroIgnition) window.RaceAudio.playIntroIgnition();
+        else if (stage === 1 && window.RaceAudio.playIntroFlyby) window.RaceAudio.playIntroFlyby();
+        else if (stage === 3 && window.RaceAudio.playIntroLogoHit) window.RaceAudio.playIntroLogoHit();
+      }
+    }
+    if (introCallbacks && introCallbacks.onProgress) {
+      introCallbacks.onProgress(clamp(t / INTRO_DURATION, 0, 1), stage);
+    }
+
+    // Hero speed curve across acts: idle revs (0) -> explosive launch (1) -> 320 km/h battle (2) -> sustained flight (3)
+    var heroSpeed = 0;
+    if (stage === 0) {
+      heroSpeed = 0;
+    } else if (stage === 1) {
+      heroSpeed = TOP_SPEED * smoothstep01((t - 1.85) / 1.45) * 0.92;
+    } else if (stage === 2) {
+      heroSpeed = TOP_SPEED * (0.94 + 0.10 * smoothstep01((t - 3.70) / 1.2));
+      if (!introGearFired && t > 4.25) {
+        introGearFired = true;
+        if (window.RaceAudio) window.RaceAudio.playGearShift(true);
+      }
+    } else {
+      heroSpeed = TOP_SPEED * 0.96;
+    }
+
+    var list = activeCars();
+    var hero = player || list[0];
+    var revPulse = (stage === 0)
+      ? Math.max(0, Math.sin(t * 9.5) * 0.5 + 0.5) * (t > 0.25 && t < 1.65 ? 1 : 0.25)
+      : 0;
+
+    // Advance hero & formation cars smoothly along the real Catmull-Rom track spline
+    if (hero) {
+      hero.speed = heroSpeed;
+      hero.u = (hero.u + (hero.speed * dt * 60) / trackLength * 60 * 0.016) % 1;
+      if (stage === 2) {
+        // Dramatic late-apex overtaking weave past rival cars
+        var weave = smoothstep01((t - 3.70) / 1.45);
+        hero.offset = lerp(-2.2, 1.8, weave);
+        hero.steerVisual = Math.sin(weave * Math.PI) * 0.16;
+      } else if (stage === 3) {
+        hero.offset = lerp(hero.offset, 0.0, 1 - Math.exp(-3.0 * dt));
+        hero.steerVisual = lerp(hero.steerVisual, 0, 1 - Math.exp(-4.0 * dt));
+      } else if (stage === 1) {
+        hero.offset = lerp(0.0, -2.2, smoothstep01((t - 2.3) / 1.3));
+        hero.steerVisual = -0.06;
+      } else {
+        hero.steerVisual = 0;
+      }
+    }
+
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (c !== hero) {
+        if (stage === 0) {
+          c.speed = 0;
+        } else {
+          // Keep rivals visibly battling alongside and right behind the hero car
+          var rivalSpeed = heroSpeed * (i === 1 ? 0.945 : (i === 2 ? 0.97 : 0.955));
+          c.speed = rivalSpeed;
+          c.u = (c.u + (c.speed * dt * 60) / trackLength * 60 * 0.016) % 1;
+          c.offset = clamp((c.introLane || 0) + Math.sin(t * 1.4 + i) * 0.35, -TRACK_HALF_WIDTH + 1.8, TRACK_HALF_WIDTH - 1.8);
+          c.steerVisual = Math.cos(t * 1.4 + i) * 0.05;
+        }
+      }
+
+      var pose = carPoseAt(c.u, c.offset);
+      c.group.position.set(pose.x, 0, pose.z);
+      c.group.rotation.y = pose.heading - (c.steerVisual || 0);
+      c.group.rotation.z = (c.steerVisual || 0) * 0.18 + (stage === 0 && c === hero ? Math.sin(t * 58) * 0.004 * revPulse : 0);
+      c.group.rotation.x = stage === 1 && t < 2.4 ? -0.025 : 0;
+
+      // Radius-accurate spinning wheels & steering
+      var distStep = c.speed * dt * 57.6;
+      for (var w = 0; w < c.wheelSpins.length; w++) {
+        var wr = c.wheelSpins[w].userData.radius || 0.36;
+        c.wheelSpins[w].rotation.x += distStep / wr;
+      }
+      for (var s = 0; s < c.steeringPivots.length; s++) {
+        c.steeringPivots[s].rotation.y = -(c.steerVisual || 0) * 1.1;
+      }
+
+      // Active DRS flap opens at full racing speed (Acts 2 & 3)
+      var wantDrs = (stage >= 2) ? 1.0 : 0.0;
+      c.drsVisual = lerp(c.drsVisual || 0, wantDrs, 1 - Math.exp(-8 * dt));
+      if (c.drsFlapPivot) c.drsFlapPivot.rotation.x = -c.drsVisual * 0.36;
+
+      // Engine startup exhaust heat flare & rain-light pulse
+      if (c.brakeMat) c.brakeMat.emissiveIntensity = (stage === 0) ? (1.2 + revPulse * 1.6) : 0.35;
+      if (c.exhaustGlowMat) {
+        c.exhaustGlowMat.emissiveIntensity = (stage === 0)
+          ? (0.35 + revPulse * 1.9)
+          : (0.45 + clamp(c.speed / TOP_SPEED, 0, 1) * 1.15);
+      }
+    }
+
+    // Subtle launch tyre smoke in Act 1 & sparks in Act 2
+    if (hero) {
+      var hp = carPoseAt(hero.u, hero.offset);
+      var hx = Math.sin(hp.heading), hz = Math.cos(hp.heading);
+      var rx = -Math.cos(hp.heading), rz = Math.sin(hp.heading);
+
+      if (stage === 1 && t < 2.55) {
+        introSmokeTimer += dt;
+        if (introSmokeTimer > 0.055) {
+          introSmokeTimer = 0;
+          spawnPuff(hp.x - hx * 1.3 + rx * 0.72, 0.24, hp.z - hz * 1.3 + rz * 0.72, 0xe2e8f0, 0.85, -hx * 1.6, 1.1, -hz * 1.6, 0.55);
+          spawnPuff(hp.x - hx * 1.3 - rx * 0.72, 0.24, hp.z - hz * 1.3 - rz * 0.72, 0xe2e8f0, 0.85, -hx * 1.6, 1.1, -hz * 1.6, 0.55);
+        }
+      }
+      if (stage === 2 && !introSparkFired && t > 4.35) {
+        introSparkFired = true;
+        spawnSparks(hp.x - hx * 0.8, 0.22, hp.z - hz * 0.8, 12);
+      }
+
+      // Dynamic 4-Act Camera Choreography
+      var camBankIntro = 0;
+      var targetFov = 54;
+      if (stage === 0) {
+        // Act 0: Low sweeping hero orbit around nose, front wing, halo & sidepod
+        var a0 = smoothstep01(t / 1.85);
+        var ang = lerp(0.92, -0.58, a0);
+        var rad = lerp(4.7, 5.5, a0);
+        var ox = Math.sin(hp.heading + ang), oz = Math.cos(hp.heading + ang);
+        camera.position.set(
+          hp.x + ox * rad + (Math.random() - 0.5) * 0.025 * revPulse,
+          lerp(0.92, 1.62, a0) + (Math.random() - 0.5) * 0.015 * revPulse,
+          hp.z + oz * rad
+        );
+        _desiredLook.set(hp.x + hx * 0.55, 0.72, hp.z + hz * 0.55);
+        targetFov = lerp(46, 52, a0);
+      } else if (stage === 1) {
+        // Act 1: Dramatic low trackside pan & upward tracking crane revealing full pack & circuit
+        var a1 = smoothstep01((t - 1.85) / 1.85);
+        var leadDist = lerp(14.5, -5.8, a1);
+        var sideDist = lerp(7.4, 5.2, a1);
+        camera.position.set(
+          hp.x + hx * leadDist + rx * sideDist,
+          lerp(1.35, 5.6, a1),
+          hp.z + hz * leadDist + rz * sideDist
+        );
+        _desiredLook.set(hp.x + hx * lerp(2.0, 9.5, a1), lerp(0.85, 1.2, a1), hp.z + hz * lerp(2.0, 9.5, a1));
+        targetFov = lerp(52, 62, a1);
+        camBankIntro = lerp(-0.04, 0.06, a1);
+      } else if (stage === 2) {
+        // Act 2: Ultra-close high-speed action chase sweeping behind rear diffuser & wing
+        var a2 = smoothstep01((t - 3.70) / 1.65);
+        var backD = lerp(4.35, 3.85, a2);
+        var sideSweep = lerp(-2.0, 1.7, a2);
+        camera.position.set(
+          hp.x - hx * backD + rx * sideSweep,
+          lerp(1.18, 1.68, a2),
+          hp.z - hz * backD + rz * sideSweep
+        );
+        _desiredLook.set(hp.x + hx * 13.5, 0.95, hp.z + hz * 13.5);
+        targetFov = lerp(63, 72, a2);
+        camBankIntro = lerp(-0.09, 0.11, a2);
+      } else {
+        // Act 3: Sweeping helicopter aerial crane pullback for "F1 GRAND PRIX" logo reveal
+        var a3 = smoothstep01((t - 5.35) / 1.65);
+        var craneAng = lerp(0.24, 0.88, a3);
+        var craneR = lerp(5.2, 23.0, a3);
+        var cx = Math.sin(hp.heading + craneAng), cz = Math.cos(hp.heading + craneAng);
+        camera.position.set(
+          hp.x - cx * craneR,
+          lerp(2.1, 15.5, a3),
+          hp.z - cz * craneR
+        );
+        _desiredLook.set(hp.x + hx * lerp(8.0, 4.0, a3), lerp(1.0, 1.8, a3), hp.z + hz * lerp(8.0, 4.0, a3));
+        targetFov = lerp(68, 54, a3);
+        camBankIntro = lerp(0.06, 0, a3);
+      }
+
+      if (Math.abs(targetFov - camera.fov) > 0.02) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+      camera.lookAt(_desiredLook);
+      if (Math.abs(camBankIntro) > 0.0005) camera.rotateZ(-camBankIntro);
+
+      // Keep sunlight shadows centered on hero car during intro
+      if (sunLight) {
+        var sOff = (window.NaturalEnv && window.NaturalEnv.SUN_OFFSET) || { x: 155, y: 112, z: 105 };
+        sunLight.position.set(hp.x + sOff.x, sOff.y, hp.z + sOff.z);
+        sunLight.target.position.set(hp.x, 0, hp.z);
+      }
+    }
+
+    // Keep environment clouds, wind sway, particles & cheering spectators alive
+    if (window.NaturalEnv && window.NaturalEnv.update) {
+      window.NaturalEnv.update(dt, t);
+    }
+    for (var cl = 0; cl < cloudGroups.length; cl++) {
+      var cg = cloudGroups[cl];
+      cg.group.position.x += cg.speed * dt;
+      if (cg.group.position.x > 720) cg.group.position.x = -720;
+    }
+    updateSpectators(t, stage >= 1 ? 0.85 : 0.35, false);
+    updateParticles(dt);
+
+    // Real GPU 4-tap radial motion blur peak during Act 2 high-speed battle
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var blurAmt = 0;
+    if (!reduceMotion && state.quality !== 'low' && postTarget && postMaterial) {
+      if (stage === 1) blurAmt = smoothstep01((t - 2.6) / 1.1) * 0.0045;
+      else if (stage === 2) blurAmt = 0.0065 + Math.sin(smoothstep01((t - 3.70) / 1.65) * Math.PI) * 0.006;
+      else if (stage === 3) blurAmt = (1 - smoothstep01((t - 5.35) / 0.7)) * 0.0055;
+    }
+
+    if (blurAmt > 0.0005) {
+      renderer.setRenderTarget(postTarget);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      postMaterial.uniforms.uBlur.value = blurAmt;
+      renderer.render(postScene, postCamera);
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    }
+
+    if (t >= INTRO_DURATION && !introFinishedFired) {
+      introFinishedFired = true;
+      var doneCb = introCallbacks && introCallbacks.onComplete;
+      if (doneCb) doneCb();
+    }
+  }
+
   // ---------- Main Loop ----------
   function animate() {
     requestAnimationFrame(animate);
     var dt = Math.min(clock.getDelta(), 0.05);
+    if (state.introActive) {
+      renderCinematicIntro(dt);
+      return;
+    }
     if (!state.inRaceView) return;
     if (state.paused) {
       renderer.setRenderTarget(null);
@@ -4876,30 +5209,49 @@
     function isFullscreen() {
       return !!getFullscreenEl();
     }
+    function isFullscreenSupported() {
+      var rootEl = document.documentElement;
+      if (!rootEl) return false;
+      var hasMethod = !!(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen || rootEl.mozRequestFullScreen || rootEl.msRequestFullscreen);
+      var enabledFlag = (document.fullscreenEnabled !== false) &&
+        (document.webkitFullscreenEnabled !== false) &&
+        (document.mozFullScreenEnabled !== false) &&
+        (document.msFullscreenEnabled !== false);
+      return hasMethod && enabledFlag;
+    }
     function syncFullscreenUI() {
       var active = isFullscreen();
+      var supported = isFullscreenSupported();
       var btn = $('btn-fullscreen');
       if (btn) {
         btn.textContent = active ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.disabled = !supported && !active;
       }
       var toggle = $('set-fullscreen');
       if (toggle) {
         toggle.checked = active;
         toggle.setAttribute('aria-checked', active ? 'true' : 'false');
+        toggle.disabled = !supported && !active;
       }
     }
-    function setFullscreen(enable) {
+    function setFullscreen(enable, onResult) {
       var active = isFullscreen();
       var want = !!enable;
       if (want === active) {
         syncFullscreenUI();
-        return;
+        if (typeof onResult === 'function') onResult(active);
+        return active;
+      }
+      if (want && !isFullscreenSupported()) {
+        syncFullscreenUI();
+        if (typeof onResult === 'function') onResult(false);
+        return false;
       }
       try {
         var req = null;
         if (want) {
-          // Target documentElement (root) so menus, settings, garages & race views stay fullscreen together
+          // Target documentElement (root) so intro, menus, settings, garages & race views stay fullscreen together
           var rootEl = document.documentElement;
           if (rootEl.requestFullscreen) req = rootEl.requestFullscreen();
           else if (rootEl.webkitRequestFullscreen) req = rootEl.webkitRequestFullscreen();
@@ -4911,11 +5263,23 @@
           else if (document.mozCancelFullScreen) req = document.mozCancelFullScreen();
           else if (document.msExitFullscreen) req = document.msExitFullscreen();
         }
-        if (req && typeof req.catch === 'function') {
-          req.catch(function () { syncFullscreenUI(); });
+        if (req && typeof req.then === 'function') {
+          req.then(function () {
+            syncFullscreenUI();
+            if (typeof onResult === 'function') onResult(isFullscreen());
+          }).catch(function () {
+            syncFullscreenUI();
+            if (typeof onResult === 'function') onResult(isFullscreen());
+          });
+        } else {
+          syncFullscreenUI();
+          if (typeof onResult === 'function') onResult(isFullscreen());
         }
+        return true;
       } catch (err) {
         syncFullscreenUI();
+        if (typeof onResult === 'function') onResult(false);
+        return false;
       }
     }
     function toggleFullscreen() {
@@ -4933,25 +5297,26 @@
       toggleFullscreen();
     });
 
-    // Single authoritative fullscreenchange listener (syncs Pause button, Settings toggle, canvas & menus)
+    // Single authoritative fullscreenchange listener (syncs Pause button, Settings toggle, canvas, intro & menus)
     ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (ev) {
       document.addEventListener(ev, function () {
         var active = isFullscreen();
         syncFullscreenUI();
-        requestAnimationFrame(function () {
+        var notifyResize = function () {
           onResize();
           for (var i = 0; i < fullscreenListeners.length; i++) fullscreenListeners[i](active);
-        });
-        setTimeout(function () {
-          onResize();
-          for (var j = 0; j < fullscreenListeners.length; j++) fullscreenListeners[j](active);
-        }, 80);
+        };
+        requestAnimationFrame(notifyResize);
+        setTimeout(notifyResize, 80);
+        setTimeout(notifyResize, 220);
       });
     });
     syncFullscreenUI();
 
     window.F1Race = {
       start: startRace,
+      startIntro: startIntro,
+      stopIntro: stopIntro,
       selectTrack: selectTrack,
       setDifficulty: setDifficulty,
       setPlayerColor: setPlayerColor,
@@ -4969,6 +5334,7 @@
       getTracks: function () { return TRACKS; },
       getTrackPreviewPoints: getTrackPreviewPoints,
       isFullscreen: isFullscreen,
+      isFullscreenSupported: isFullscreenSupported,
       setFullscreen: setFullscreen,
       toggleFullscreen: toggleFullscreen,
       syncFullscreenUI: syncFullscreenUI,

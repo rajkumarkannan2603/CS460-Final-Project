@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>F1 Grand Prix — 3D Racing Game</title>
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=9">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js?v=2"></script>
 </head>
 
@@ -483,11 +483,122 @@
     </div>
   </section>
 
-  <script src="js/race-storage.js?v=4"></script>
-  <script src="js/race-audio.js?v=4"></script>
-  <script src="js/natural-environment.js?v=4"></script>
-  <script src="js/threejs-race.js?v=4"></script>
-  <script src="js/menu-ui.js?v=4"></script>
+  <!-- Cinematic Launch Introduction Overlay (Plays Once Per Game Launch) -->
+  <div class="cinematic-intro" id="screen-intro" role="dialog" aria-label="F1 Grand Prix Cinematic Introduction" aria-hidden="true">
+    <div class="intro-curtain" aria-hidden="true"></div>
+    <div class="intro-vignette" aria-hidden="true"></div>
+    <div class="intro-lens-flare" aria-hidden="true"></div>
+    <div class="intro-speed-glow" id="intro-speed-glow" aria-hidden="true"></div>
+    <div class="intro-cut-flash" id="intro-cut-flash" aria-hidden="true"></div>
+    <div class="intro-letterbox top" aria-hidden="true"></div>
+    <div class="intro-letterbox bottom" aria-hidden="true"></div>
+
+    <div class="intro-shot-caption" id="intro-shot-caption">
+      <span class="intro-cap-tag" id="intro-cap-tag">01 · GRID IGNITION</span>
+      <strong class="intro-cap-title" id="intro-cap-title">V6 HYBRID STARTUP</strong>
+    </div>
+
+    <div class="intro-logo-stage" id="intro-logo-stage" aria-hidden="true">
+      <div class="intro-logo-bars"><span></span><span></span><span></span></div>
+      <div class="intro-logo-kicker">CHAMPIONSHIP SEASON</div>
+      <h1 class="intro-logo-title"><span>F1</span> GRAND PRIX</h1>
+      <div class="intro-logo-rule"></div>
+    </div>
+
+    <div class="intro-controls">
+      <button class="intro-audio-pill" id="intro-audio-hint" type="button" aria-label="Enable Fullscreen and Sound">⛶ Tap anywhere for Fullscreen &amp; Sound</button>
+      <button class="intro-skip-btn" id="btn-skip-intro" type="button" aria-label="Skip Intro">Skip Intro <span aria-hidden="true">→</span></button>
+    </div>
+
+    <div class="intro-progress-track" aria-hidden="true">
+      <div class="intro-progress-bar" id="intro-progress-bar"></div>
+    </div>
+  </div>
+
+  <!-- Racing-Themed Loading Transition Overlay (Start Race & Return to Menu) -->
+  <div class="race-loader" id="race-loader" role="status" aria-live="polite" aria-hidden="true">
+    <div class="loader-speed-lines" aria-hidden="true">
+      <span class="sl sl-1"></span>
+      <span class="sl sl-2"></span>
+      <span class="sl sl-3"></span>
+      <span class="sl sl-4"></span>
+      <span class="sl sl-5"></span>
+      <span class="sl sl-6"></span>
+    </div>
+    <div class="loader-card">
+      <div class="loader-kicker">
+        <span class="loader-slash"></span>
+        <span id="loader-kicker-text">F1 GRAND PRIX</span>
+      </div>
+      <div class="loader-track-stage" aria-hidden="true">
+        <div class="loader-car-wrap">
+          <div class="loader-exhaust"></div>
+          <svg class="loader-car-svg" viewBox="0 0 240 74" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Rear Wing -->
+            <path d="M16 14 L34 14 L38 30 L20 30 Z" fill="#e10600"/>
+            <path d="M14 12 L36 12 L35 16 L15 16 Z" fill="#f2f4f8"/>
+            <rect x="26" y="29" width="6" height="17" rx="1.5" fill="#1c2231"/>
+            <!-- Floor & Diffuser -->
+            <path d="M24 52 L206 52 L212 56 L20 56 Z" fill="#151924"/>
+            <path d="M18 46 L30 52 L20 55 Z" fill="#283044"/>
+            <!-- Main Sculpted Chassis & Engine Cover -->
+            <path d="M30 48 L36 28 C46 24 64 21 84 21 L108 26 L132 32 L176 37 L218 44 C222 45 224 48 220 50 L190 52 L32 52 Z" fill="#e10600"/>
+            <!-- Sidepod Carbon Undercut -->
+            <path d="M62 38 L128 36 L142 46 L58 49 Z" fill="#131722"/>
+            <path d="M68 39 L126 38 L131 41 L66 42 Z" fill="#ff5b4d"/>
+            <!-- Airbox & White Aero Accent Stripe -->
+            <path d="M84 21 L98 22 L95 30 L76 30 Z" fill="#0b0e14"/>
+            <path d="M40 31 L106 31 L166 40 L208 46 L165 42 L104 34 L38 34 Z" fill="#f2f4f8" opacity="0.92"/>
+            <!-- Driver Helmet & Visor -->
+            <circle cx="110" cy="27" r="7" fill="#f2f4f8"/>
+            <path d="M111 23 C115 23 117 25 117 28 L111 28 Z" fill="#22d3ee"/>
+            <!-- Curved Titanium Halo -->
+            <path d="M98 30 C106 20 124 20 136 33" stroke="#d5dce6" stroke-width="2.8" stroke-linecap="round"/>
+            <line x1="120" y1="22" x2="124" y2="33" stroke="#9aa3b2" stroke-width="2" stroke-linecap="round"/>
+            <!-- Front Wing -->
+            <path d="M204 47 L232 45 L235 53 L202 54 Z" fill="#e10600"/>
+            <path d="M208 51 L234 50 L235 53 L206 54 Z" fill="#f2f4f8"/>
+            <!-- Rear Slick Wheel -->
+            <g class="loader-wheel">
+              <circle cx="54" cy="51" r="15" fill="#0b0e14" stroke="#283044" stroke-width="2"/>
+              <circle cx="54" cy="51" r="11.2" fill="none" stroke="#e10600" stroke-width="1.8" stroke-dasharray="14 6"/>
+              <circle cx="54" cy="51" r="7.5" fill="#1c2231" stroke="#cbd5e1" stroke-width="1.4"/>
+              <path d="M54 44 L54 58 M47 51 L61 51 M49 46 L59 56 M59 46 L49 56" stroke="#e2e8f0" stroke-width="1.2"/>
+              <circle cx="54" cy="51" r="2.4" fill="#e10600"/>
+            </g>
+            <!-- Front Slick Wheel -->
+            <g class="loader-wheel">
+              <circle cx="182" cy="51" r="14.2" fill="#0b0e14" stroke="#283044" stroke-width="2"/>
+              <circle cx="182" cy="51" r="10.5" fill="none" stroke="#e10600" stroke-width="1.8" stroke-dasharray="13 6"/>
+              <circle cx="182" cy="51" r="7" fill="#1c2231" stroke="#cbd5e1" stroke-width="1.4"/>
+              <path d="M182 44.5 L182 57.5 M175.5 51 L188.5 51 M177.5 46.5 L186.5 55.5 M186.5 46.5 L177.5 55.5" stroke="#e2e8f0" stroke-width="1.2"/>
+              <circle cx="182" cy="51" r="2.2" fill="#e10600"/>
+            </g>
+          </svg>
+        </div>
+        <div class="loader-road">
+          <div class="loader-road-dashes"></div>
+        </div>
+      </div>
+      <div class="loader-status" id="loader-message">PREPARING YOUR RACE...</div>
+      <div class="loader-progress-track">
+        <div class="loader-progress-fill" id="loader-progress-fill"></div>
+      </div>
+      <div class="loader-meta">
+        <span id="loader-sub-meta">GRID TELEMETRY SYNC</span>
+        <span class="loader-meta-right">
+          <span class="loader-pct" id="loader-pct">0%</span>
+          <span class="loader-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/race-storage.js?v=9"></script>
+  <script src="js/race-audio.js?v=9"></script>
+  <script src="js/natural-environment.js?v=9"></script>
+  <script src="js/threejs-race.js?v=9"></script>
+  <script src="js/menu-ui.js?v=9"></script>
 </body>
 
 </html>

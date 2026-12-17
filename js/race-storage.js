@@ -30,6 +30,7 @@
       laps: 3,
       camera: 'chase',
       quality: 'high',
+      fullscreen: true,
       volMusic: 70,
       volEngine: 75,
       volEnv: 75,

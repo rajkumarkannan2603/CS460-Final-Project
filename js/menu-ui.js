@@ -84,6 +84,411 @@
   function playClick() {
     if (window.RaceAudio) window.RaceAudio.playClick();
   }
+  function playStartRace() {
+    if (window.RaceAudio && window.RaceAudio.playStartRace) window.RaceAudio.playStartRace();
+    else playClick();
+  }
+  function playTrackSelect() {
+    if (window.RaceAudio && window.RaceAudio.playTrackSelect) window.RaceAudio.playTrackSelect();
+    else playClick();
+  }
+  function playCarSelect() {
+    if (window.RaceAudio && window.RaceAudio.playCarSelect) window.RaceAudio.playCarSelect();
+    else playClick();
+  }
+  function playBack() {
+    if (window.RaceAudio && window.RaceAudio.playBack) window.RaceAudio.playBack();
+    else playClick();
+  }
+
+  var loaderTimerMid = 0;
+  var loaderTimerOut = 0;
+  var loaderTimerEnd = 0;
+  var loaderRafId = 0;
+  var isLoadingTransition = false;
+  var assetsPreloaded = false;
+
+  // Cinematic Launch Intro state (plays strictly once per game launch)
+  var introHasPlayed = false;
+  var introPlaying = false;
+  var introCurrentStage = 0;
+  var introAudioCheckTimer = 0;
+  var introLeaveTimer = 0;
+  var autoFullscreenPending = !(prefs.settings && prefs.settings.fullscreen === false);
+
+  var INTRO_CAPTIONS = [
+    { tag: '01 · GRID IGNITION',    title: 'V6 HYBRID STARTUP' },
+    { tag: '02 · FULL GRID LAUNCH', title: 'TEN CARS · THREE CIRCUITS' },
+    { tag: '03 · 320 KM/H BATTLE',  title: 'ACTIVE DRS · HIGH-SPEED APEX' }
+  ];
+
+  function hideIntroAudioHint() {
+    var hint = $('intro-audio-hint');
+    if (hint) hint.classList.remove('show');
+  }
+
+  function syncIntroPrompt() {
+    var hint = $('intro-audio-hint');
+    if (!hint) return;
+    if (!introPlaying) {
+      hint.classList.remove('show');
+      return;
+    }
+    var audioRunning = window.RaceAudio && window.RaceAudio.isAudioRunning ? window.RaceAudio.isAudioRunning() : true;
+    var audioMuted = window.RaceAudio ? window.RaceAudio.isMuted() : false;
+    var needSound = !audioRunning && !audioMuted;
+    var fsSupported = window.F1Race && window.F1Race.isFullscreenSupported ? window.F1Race.isFullscreenSupported() : false;
+    var fsActive = window.F1Race && window.F1Race.isFullscreen ? window.F1Race.isFullscreen() : false;
+    var needFs = autoFullscreenPending && fsSupported && !fsActive;
+
+    if (needFs && needSound) {
+      hint.textContent = '⛶ Tap anywhere for Fullscreen & Sound';
+      hint.classList.add('show');
+    } else if (needFs) {
+      hint.textContent = '⛶ Tap anywhere for Fullscreen';
+      hint.classList.add('show');
+    } else if (needSound) {
+      hint.textContent = '🔇 Tap anywhere for sound';
+      hint.classList.add('show');
+    } else {
+      hint.classList.remove('show');
+    }
+  }
+
+  function triggerIntroCutFlash() {
+    var flash = $('intro-cut-flash');
+    if (!flash) return;
+    flash.classList.remove('flash');
+    void flash.offsetWidth;
+    flash.classList.add('flash');
+  }
+
+  function preloadGameAssets() {
+    if (assetsPreloaded) return Promise.resolve();
+    var tasks = [];
+
+    // 1. Preload main menu SVG motorsport backdrop so the menu appears instantaneously
+    if (typeof Image !== 'undefined') {
+      tasks.push(new Promise(function (resolve) {
+        var settled = false;
+        var done = function () { if (!settled) { settled = true; resolve(); } };
+        var img = new Image();
+        img.onload = done;
+        img.onerror = done;
+        img.src = 'assets/menu-bg.svg';
+        setTimeout(done, 1500);
+      }));
+    }
+
+    // 2. Wait briefly for browser font readiness if supported
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+      tasks.push(new Promise(function (resolve) {
+        var settled = false;
+        var done = function () { if (!settled) { settled = true; resolve(); } };
+        document.fonts.ready.then(done).catch(done);
+        setTimeout(done, 800);
+      }));
+    }
+
+    // 3. Pre-warm all 3 circuit preview splines & engine resize in staggered micro-slices
+    tasks.push(new Promise(function (resolve) {
+      var trackIds = ['classic', 'monza', 'technical'];
+      var idx = 0;
+      function warmNext() {
+        if (idx < trackIds.length) {
+          if (window.F1Race && window.F1Race.getTrackPreviewPoints) {
+            window.F1Race.getTrackPreviewPoints(trackIds[idx]);
+          }
+          idx++;
+          setTimeout(warmNext, 45);
+        } else {
+          if (window.F1Race && window.F1Race.onResize) window.F1Race.onResize();
+          updateSummaryBadges();
+          resolve();
+        }
+      }
+      setTimeout(warmNext, 60);
+    }));
+
+    return Promise.all(tasks).then(function () {
+      assetsPreloaded = true;
+    }).catch(function () {
+      assetsPreloaded = true;
+    });
+  }
+
+  function finishLaunchIntro(skipped) {
+    if (!introPlaying) return;
+    introPlaying = false;
+    clearTimeout(introAudioCheckTimer);
+    clearTimeout(introLeaveTimer);
+    hideIntroAudioHint();
+
+    if (skipped) playClick();
+
+    var introEl = $('screen-intro');
+    var raceEl = $('screen-race');
+    var speedGlow = $('intro-speed-glow');
+    if (speedGlow) speedGlow.classList.remove('high-speed');
+
+    var introCleanedUp = false;
+    var cleanupIntroLayer = function () {
+      if (introCleanedUp) return;
+      introCleanedUp = true;
+      if (window.F1Race && window.F1Race.stopIntro) {
+        window.F1Race.stopIntro();
+      }
+      if (raceEl) raceEl.classList.remove('intro-mode');
+      if (introEl) {
+        introEl.classList.remove('active', 'leaving');
+        introEl.setAttribute('aria-hidden', 'true');
+        var logoStage = $('intro-logo-stage');
+        if (logoStage) logoStage.classList.remove('show');
+      }
+    };
+
+    // Always show the ~2.4s cinematic post-intro loading animation (even if the user skipped the intro),
+    // preloading required game assets while preserving Fullscreen Mode and continuous background music.
+    showLoadingTransition({
+      message: 'LOADING F1 GRAND PRIX...',
+      subMeta: 'PRELOADING MENU & TRACK ASSETS',
+      stageLabels: [
+        { at: 0.00, text: 'PRELOADING MENU & TRACK ASSETS' },
+        { at: 0.34, text: 'CALIBRATING 3 CIRCUITS & AI GRID' },
+        { at: 0.68, text: 'PREPARING 3D SHOWROOMS & LIVERIES' },
+        { at: 0.90, text: 'READY FOR CHAMPIONSHIP SEASON' }
+      ],
+      durationMs: 2350,
+      bootMode: true,
+      preloadPromise: preloadGameAssets(),
+      onCover: function () {
+        cleanupIntroLayer();
+      },
+      onMidpoint: function () {
+        cleanupIntroLayer();
+        showScreen('screen-menu');
+      }
+    });
+  }
+
+  function startLaunchIntro() {
+    if (introHasPlayed) return;
+    introHasPlayed = true;
+
+    var introEl = $('screen-intro');
+    var raceEl = $('screen-race');
+    if (!introEl || !raceEl || !window.F1Race || !window.F1Race.startIntro) {
+      showScreen('screen-menu');
+      return;
+    }
+
+    introPlaying = true;
+    introCurrentStage = 0;
+
+    // Show the primary 3D canvas full-viewport with all gameplay HUD hidden
+    document.querySelectorAll('.screen').forEach(function (el) {
+      el.classList.remove('active');
+    });
+    raceEl.classList.add('active', 'intro-mode');
+    activeScreen = 'screen-intro';
+
+    var logoStage = $('intro-logo-stage');
+    var captionEl = $('intro-shot-caption');
+    var capTag = $('intro-cap-tag');
+    var capTitle = $('intro-cap-title');
+    var speedGlow = $('intro-speed-glow');
+    var progBar = $('intro-progress-bar');
+
+    if (logoStage) logoStage.classList.remove('show');
+    if (captionEl) captionEl.classList.remove('hidden');
+    if (speedGlow) speedGlow.classList.remove('high-speed');
+    if (progBar) progBar.style.transform = 'scaleX(0)';
+    if (capTag) capTag.textContent = INTRO_CAPTIONS[0].tag;
+    if (capTitle) capTitle.textContent = INTRO_CAPTIONS[0].title;
+
+    introEl.classList.remove('leaving');
+    introEl.setAttribute('aria-hidden', 'false');
+    void introEl.offsetWidth;
+    introEl.classList.add('active');
+
+    // Graceful browser autoplay & default fullscreen prompt check
+    clearTimeout(introAudioCheckTimer);
+    introAudioCheckTimer = setTimeout(function () {
+      syncIntroPrompt();
+    }, 240);
+
+    window.F1Race.startIntro({
+      onStage: function (stage) {
+        if (!introPlaying) return;
+        introCurrentStage = stage;
+        if (stage > 0) triggerIntroCutFlash();
+        if (stage < 3) {
+          var cap = INTRO_CAPTIONS[stage];
+          if (cap && capTag && capTitle) {
+            capTag.textContent = cap.tag;
+            capTitle.textContent = cap.title;
+          }
+          if (captionEl) captionEl.classList.remove('hidden');
+          if (speedGlow) speedGlow.classList.toggle('high-speed', stage === 2);
+        } else {
+          if (captionEl) captionEl.classList.add('hidden');
+          if (speedGlow) speedGlow.classList.remove('high-speed');
+          if (logoStage) logoStage.classList.add('show');
+        }
+      },
+      onProgress: function (ratio) {
+        if (progBar) progBar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+      },
+      onComplete: function () {
+        finishLaunchIntro(false);
+      }
+    });
+  }
+
+  function showLoadingTransition(opts) {
+    if (isLoadingTransition) return;
+    var overlay = $('race-loader');
+    if (!overlay) {
+      if (opts && opts.onCover) opts.onCover();
+      if (opts && opts.onMidpoint) opts.onMidpoint();
+      if (opts && opts.onReveal) opts.onReveal();
+      return;
+    }
+
+    isLoadingTransition = true;
+    clearTimeout(loaderTimerMid);
+    clearTimeout(loaderTimerOut);
+    clearTimeout(loaderTimerEnd);
+    if (loaderRafId) {
+      cancelAnimationFrame(loaderRafId);
+      loaderRafId = 0;
+    }
+
+    var msgEl = $('loader-message');
+    var subEl = $('loader-sub-meta');
+    var fillEl = $('loader-progress-fill');
+    var pctEl = $('loader-pct');
+    if (msgEl) msgEl.textContent = (opts && opts.message) || 'PREPARING YOUR RACE...';
+    if (subEl) subEl.textContent = (opts && opts.subMeta) || 'F1 GRAND PRIX';
+    if (fillEl) fillEl.style.transform = 'scaleX(0)';
+    if (pctEl) pctEl.textContent = '0%';
+
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var baseDur = (opts && opts.durationMs) ? opts.durationMs : 1180;
+    var totalDur = reduceMotion ? Math.min(520, Math.round(baseDur * 0.28)) : baseDur;
+    var coverMs = reduceMotion ? 120 : 280;
+    var midMs = Math.round(totalDur * 0.56);
+    var fadeOutMs = 280;
+
+    overlay.classList.remove('active', 'leaving', 'boot-loading');
+    overlay.classList.add('js-progress');
+    if (opts && opts.bootMode) overlay.classList.add('boot-loading');
+    overlay.setAttribute('aria-hidden', 'false');
+    void overlay.offsetWidth; // reset CSS keyframe animations cleanly
+    overlay.classList.add('active');
+
+    var assetsReady = !(opts && opts.preloadPromise);
+    if (opts && opts.preloadPromise && typeof opts.preloadPromise.then === 'function') {
+      opts.preloadPromise.then(function () { assetsReady = true; }, function () { assetsReady = true; });
+    }
+
+    var coverFired = false;
+    var midFired = false;
+    var finished = false;
+    var startTime = Date.now();
+    var lastPct = -1;
+    var lastSubText = subEl ? subEl.textContent : '';
+    var stages = (opts && opts.stageLabels) || null;
+
+    function applyProgress(p) {
+      var clamped = Math.max(0, Math.min(1, p));
+      if (fillEl) fillEl.style.transform = 'scaleX(' + clamped.toFixed(4) + ')';
+      var pct = Math.round(clamped * 100);
+      if (pctEl && pct !== lastPct) {
+        pctEl.textContent = pct + '%';
+        lastPct = pct;
+      }
+      if (stages && subEl) {
+        var label = stages[0].text;
+        for (var i = 0; i < stages.length; i++) {
+          if (clamped >= stages[i].at) label = stages[i].text;
+        }
+        if (label !== lastSubText) {
+          subEl.textContent = label;
+          lastSubText = label;
+        }
+      }
+    }
+
+    function completeLoader() {
+      if (finished) return;
+      finished = true;
+      if (loaderRafId) {
+        cancelAnimationFrame(loaderRafId);
+        loaderRafId = 0;
+      }
+      if (!coverFired && opts && opts.onCover) { coverFired = true; opts.onCover(); }
+      if (!midFired && opts && opts.onMidpoint) { midFired = true; opts.onMidpoint(); }
+      applyProgress(1);
+
+      overlay.classList.remove('active');
+      overlay.classList.add('leaving');
+      if (opts && opts.onReveal) opts.onReveal();
+
+      loaderTimerEnd = setTimeout(function () {
+        overlay.classList.remove('leaving', 'boot-loading');
+        overlay.setAttribute('aria-hidden', 'true');
+        isLoadingTransition = false;
+      }, fadeOutMs);
+    }
+
+    // Drive progress bar + live percentage readout smoothly in lockstep while visible
+    function stepLoader() {
+      if (finished) return;
+      var elapsed = Date.now() - startTime;
+      if (!coverFired && elapsed >= coverMs) {
+        coverFired = true;
+        if (opts && opts.onCover) opts.onCover();
+      }
+      if (!midFired && elapsed >= midMs) {
+        midFired = true;
+        if (opts && opts.onMidpoint) opts.onMidpoint();
+      }
+
+      var raw = Math.min(1, elapsed / totalDur);
+      // Smooth ease-out curve; cap gently at 92% until preloaded assets resolve
+      var eased = 1 - Math.pow(1 - raw, 2.2);
+      var displayP = assetsReady ? eased : Math.min(0.92, eased * 0.94);
+      applyProgress(displayP);
+
+      if (elapsed >= totalDur && assetsReady) {
+        completeLoader();
+        return;
+      }
+      loaderRafId = requestAnimationFrame(stepLoader);
+    }
+
+    loaderRafId = requestAnimationFrame(stepLoader);
+    // Safety fallback timer in case background tab throttles requestAnimationFrame
+    loaderTimerMid = setTimeout(function () {
+      if (!coverFired && opts && opts.onCover) { coverFired = true; opts.onCover(); }
+      if (!midFired && opts && opts.onMidpoint) { midFired = true; opts.onMidpoint(); }
+    }, midMs + 40);
+    loaderTimerOut = setTimeout(function () {
+      if (assetsReady) completeLoader();
+      else {
+        // Wait at most 1.5s beyond base duration for slow assets, then finish cleanly
+        loaderTimerOut = setTimeout(completeLoader, 1500);
+      }
+    }, totalDur + 80);
+  }
+
+  function getActiveRaceMetaLabel() {
+    var tracks = window.F1Race ? window.F1Race.getTracks() : {};
+    var tName = (tracks[prefs.trackId] && tracks[prefs.trackId].name) || 'Grand Prix Circuit';
+    var dfObj = DIFFICULTY_INFO.find(function (d) { return d.id === prefs.difficulty; }) || DIFFICULTY_INFO[1];
+    return tName + ' · ' + dfObj.name + ' AI';
+  }
 
   function persist() {
     if (window.RaceStorage) window.RaceStorage.save(prefs);
@@ -98,6 +503,10 @@
     });
 
     var inRace = (id === 'screen-race');
+    if (window.RaceAudio && window.RaceAudio.setMusicContext) {
+      // Keep the same soundtrack playing continuously; only adjust subtle volume context
+      window.RaceAudio.setMusicContext(inRace ? 'pause' : 'menu');
+    }
     var curFs = document.fullscreenElement || document.webkitFullscreenElement;
     if (!inRace && curFs && curFs !== document.documentElement) {
       if (document.exitFullscreen) document.exitFullscreen();
@@ -231,7 +640,7 @@
         '</div>';
 
       card.addEventListener('click', function () {
-        playClick();
+        playTrackSelect();
         prefs.trackId = id;
         persist();
         if (window.F1Race) window.F1Race.selectTrack(id);
@@ -536,7 +945,7 @@
       btn.className = 'swatch' + (p.primary === prefs.car.primary && p.stripe === prefs.car.stripe ? ' selected' : '');
       btn.innerHTML = '<span class="swatch-dot" style="background:' + toCssHex(p.primary) + '"></span>' + p.name;
       btn.addEventListener('click', function () {
-        playClick();
+        playCarSelect();
         prefs.car.primary = p.primary;
         prefs.car.secondary = p.secondary;
         prefs.car.frontWing = p.frontWing;
@@ -587,13 +996,13 @@
     var stripeEl = $('cust-stripe');
     if (stripeEl) stripeEl.addEventListener('change', function () {
       prefs.car.stripe = stripeEl.value;
-      playClick();
+      playCarSelect();
       applyCarCustomization();
     });
 
     var resetBtn = $('btn-car-reset');
     if (resetBtn) resetBtn.addEventListener('click', function () {
-      playClick();
+      playCarSelect();
       if (window.RaceStorage) {
         prefs.car = window.RaceStorage.defaults().car;
       }
@@ -792,7 +1201,7 @@
       btn.className = 'avatar-card' + (av.id === prefs.driver.avatar ? ' selected' : '');
       btn.innerHTML = '<strong>' + av.name + '</strong><span>' + av.desc + '</span>';
       btn.addEventListener('click', function () {
-        playClick();
+        playTrackSelect();
         prefs.driver.avatar = av.id;
         grid.querySelectorAll('.avatar-card').forEach(function (b) { b.classList.remove('selected'); });
         btn.classList.add('selected');
@@ -860,7 +1269,7 @@
           '<p>' + d.desc + '</p>' +
         '</div>';
       card.addEventListener('click', function () {
-        playClick();
+        playTrackSelect();
         prefs.difficulty = d.id;
         persist();
         if (window.F1Race && window.F1Race.setDifficulty) window.F1Race.setDifficulty(d.id);
@@ -889,19 +1298,104 @@
   }
 
   function bindEvents() {
-    var unlockOnce = function () {
-      if (window.RaceAudio) window.RaceAudio.unlock();
-      window.removeEventListener('pointerdown', unlockOnce);
-      window.removeEventListener('keydown', unlockOnce);
+    // Single centralized audio gesture unlock (handles async ctx.resume() & auto-removes once running)
+    var audioGestureEvents = ['pointerdown', 'keydown', 'touchstart'];
+    var audioUnlockedHandled = false;
+    var onAudioUnlocked = function (wasRunning) {
+      if (audioUnlockedHandled) return;
+      audioUnlockedHandled = true;
+      syncIntroPrompt();
+      // If browser autoplay blocked initial sound and user tapped during intro, play active engine cue
+      if (!wasRunning && introPlaying && window.RaceAudio) {
+        if (introCurrentStage === 0 && window.RaceAudio.playIntroIgnition) window.RaceAudio.playIntroIgnition();
+        else if ((introCurrentStage === 1 || introCurrentStage === 2) && window.RaceAudio.playIntroFlyby) window.RaceAudio.playIntroFlyby();
+      }
+      audioGestureEvents.forEach(function (ev) {
+        window.removeEventListener(ev, unlockOnce);
+      });
     };
-    window.addEventListener('pointerdown', unlockOnce);
-    window.addEventListener('keydown', unlockOnce);
+    var unlockOnce = function () {
+      var wasRunning = window.RaceAudio && window.RaceAudio.isAudioRunning ? window.RaceAudio.isAudioRunning() : false;
+      if (window.RaceAudio) {
+        window.RaceAudio.unlock(function () {
+          onAudioUnlocked(wasRunning);
+        });
+      }
+    };
+    audioGestureEvents.forEach(function (ev) {
+      window.addEventListener(ev, unlockOnce, { passive: true });
+    });
+
+    // Default Fullscreen Mode on first user interaction (respects browser gesture rules & Settings preference)
+    var fsGestureEvents = ['pointerdown', 'touchstart', 'keydown'];
+    var clearAutoFullscreenListeners = function () {
+      fsGestureEvents.forEach(function (ev) {
+        window.removeEventListener(ev, requestDefaultFullscreenOnce);
+      });
+    };
+    var requestDefaultFullscreenOnce = function (e) {
+      if (!autoFullscreenPending) {
+        clearAutoFullscreenListeners();
+        return;
+      }
+      // Do not hijack Escape / modifier keys or explicit fullscreen toggles
+      if (e && e.type === 'keydown') {
+        if (e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+      }
+      if (e && e.target && (e.target.id === 'set-fullscreen' || e.target.id === 'btn-fullscreen')) {
+        autoFullscreenPending = false;
+        clearAutoFullscreenListeners();
+        return;
+      }
+      autoFullscreenPending = false;
+      clearAutoFullscreenListeners();
+      if (window.F1Race && window.F1Race.setFullscreen && !window.F1Race.isFullscreen()) {
+        window.F1Race.setFullscreen(true, function () {
+          syncIntroPrompt();
+        });
+      } else {
+        syncIntroPrompt();
+      }
+    };
+    if (autoFullscreenPending && window.F1Race && window.F1Race.isFullscreenSupported && window.F1Race.isFullscreenSupported()) {
+      fsGestureEvents.forEach(function (ev) {
+        window.addEventListener(ev, requestDefaultFullscreenOnce, { passive: true });
+      });
+    } else {
+      autoFullscreenPending = false;
+    }
+
+    var skipIntroBtn = $('btn-skip-intro');
+    if (skipIntroBtn) skipIntroBtn.addEventListener('click', function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      finishLaunchIntro(true);
+    });
+
+    var introAudioBtn = $('intro-audio-hint');
+    if (introAudioBtn) introAudioBtn.addEventListener('click', function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      unlockOnce();
+      if (autoFullscreenPending) requestDefaultFullscreenOnce(e);
+      else if (window.F1Race && window.F1Race.setFullscreen && window.F1Race.isFullscreenSupported && window.F1Race.isFullscreenSupported() && !window.F1Race.isFullscreen() && !(prefs.settings && prefs.settings.fullscreen === false)) {
+        window.F1Race.setFullscreen(true, syncIntroPrompt);
+      }
+      syncIntroPrompt();
+    });
 
     var btnStart = $('btn-menu-start');
     if (btnStart) btnStart.addEventListener('click', function () {
-      playClick();
-      showScreen('screen-race');
-      if (window.F1Race) window.F1Race.start();
+      if (isLoadingTransition) return;
+      playStartRace();
+      showLoadingTransition({
+        message: 'PREPARING YOUR RACE...',
+        subMeta: getActiveRaceMetaLabel(),
+        onMidpoint: function () {
+          showScreen('screen-race');
+        },
+        onReveal: function () {
+          if (window.F1Race) window.F1Race.start();
+        }
+      });
     });
 
     var navMap = {
@@ -924,7 +1418,7 @@
 
     document.querySelectorAll('[data-goto]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        playClick();
+        playBack();
         var target = btn.id === 'btn-settings-done' ? settingsReturnScreen : btn.dataset.goto;
         showScreen(target);
       });
@@ -950,7 +1444,17 @@
     });
 
     window.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && activeScreen === 'screen-race' && window.F1Race && window.F1Race.setPaused) {
+      if (introPlaying) {
+        if (e.key === 'Escape' && window.F1Race && window.F1Race.isFullscreen && window.F1Race.isFullscreen()) {
+          return; // allow ESC to exit fullscreen gracefully without unexpected intro jump
+        }
+        if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
+          if (e.preventDefault) e.preventDefault();
+          finishLaunchIntro(true);
+          return;
+        }
+      }
+      if (e.key === 'Escape' && !isLoadingTransition && activeScreen === 'screen-race' && window.F1Race && window.F1Race.setPaused) {
         if (!window.F1Race.state.finished) {
           playClick();
           window.F1Race.setPaused(!window.F1Race.state.paused);
@@ -958,28 +1462,33 @@
       }
     });
 
-    var backMenu = $('btn-back-menu');
-    if (backMenu) backMenu.addEventListener('click', function () {
-      playClick();
+    function quitRaceToMenu() {
+      if (isLoadingTransition) return;
+      playBack();
       settingsReturnScreen = 'screen-menu';
-      showScreen('screen-menu');
-    });
+      showLoadingTransition({
+        message: 'RETURNING TO MENU...',
+        subMeta: 'CHAMPIONSHIP HUB · MAIN MENU',
+        onMidpoint: function () {
+          showScreen('screen-menu');
+        }
+      });
+    }
+
+    var backMenu = $('btn-back-menu');
+    if (backMenu) backMenu.addEventListener('click', quitRaceToMenu);
 
     var raceStart = $('btn-start');
-    if (raceStart) raceStart.addEventListener('click', function () { playClick(); });
+    if (raceStart) raceStart.addEventListener('click', function () { playStartRace(); });
 
     var resRestart = $('btn-results-restart');
     if (resRestart) resRestart.addEventListener('click', function () {
-      playClick();
+      playStartRace();
       if (window.F1Race) window.F1Race.start();
     });
 
     var resMenu = $('btn-results-menu');
-    if (resMenu) resMenu.addEventListener('click', function () {
-      playClick();
-      settingsReturnScreen = 'screen-menu';
-      showScreen('screen-menu');
-    });
+    if (resMenu) resMenu.addEventListener('click', quitRaceToMenu);
 
     ['btn-menu-mute', 'btn-race-mute'].forEach(function (id) {
       var el = $(id);
@@ -1027,6 +1536,11 @@
       }
       fsToggle.addEventListener('change', function () {
         playClick();
+        autoFullscreenPending = false;
+        clearAutoFullscreenListeners();
+        if (!prefs.settings) prefs.settings = {};
+        prefs.settings.fullscreen = fsToggle.checked;
+        persist();
         if (window.F1Race && window.F1Race.setFullscreen) {
           window.F1Race.setFullscreen(fsToggle.checked);
         }
@@ -1109,19 +1623,34 @@
       });
     }
 
-    document.querySelectorAll('.menu-start-btn, .menu-btn, .top-utility-btn, .choice-card, .swatch, .avatar-card').forEach(function (el) {
-      el.addEventListener('pointerenter', function () {
+    // Single delegated hover SFX listener (covers all static & dynamically rendered buttons/cards without duplicates)
+    var HOVER_SEL = '.menu-start-btn, .menu-btn, .top-utility-btn, .choice-card, .swatch, .avatar-card, button.action, .pause-btn, .intro-skip-btn';
+    var lastHoverEl = null;
+    document.addEventListener('pointerover', function (e) {
+      var target = e.target && e.target.closest ? e.target.closest(HOVER_SEL) : null;
+      if (target && target !== lastHoverEl) {
+        lastHoverEl = target;
         if (window.RaceAudio) window.RaceAudio.playHover();
-      });
-    });
+      } else if (!target) {
+        lastHoverEl = null;
+      }
+    }, { passive: true });
+    document.addEventListener('pointerout', function (e) {
+      if (!lastHoverEl) return;
+      var related = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest(HOVER_SEL) : null;
+      if (related !== lastHoverEl) lastHoverEl = null;
+    }, { passive: true });
 
     window.addEventListener('resize', function () {
       resizeCarPreview();
       resizeDriverPreview();
     });
-    // Register showroom resize hook with the single unified fullscreenchange handler in threejs-race.js
+    // Register showroom resize & intro prompt hook with the single unified fullscreenchange handler
     if (window.F1Race && window.F1Race.onFullscreenChange) {
       window.F1Race.onFullscreenChange(function () {
+        autoFullscreenPending = false;
+        clearAutoFullscreenListeners();
+        syncIntroPrompt();
         resizeCarPreview();
         resizeDriverPreview();
       });
@@ -1155,6 +1684,12 @@
     updateSummaryBadges();
     bindEvents();
     syncMuteButtons();
-    showScreen('screen-menu');
+    // Attempt immediate background music playback on load; if blocked by browser autoplay,
+    // unlockOnce + #intro-audio-hint handle graceful unlock on first interaction.
+    if (window.RaceAudio && window.RaceAudio.tryAutoplay) {
+      window.RaceAudio.tryAutoplay();
+    }
+    // Play the 7-second real-time 3D cinematic intro strictly once on initial game launch
+    startLaunchIntro();
   });
 })();
