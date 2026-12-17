@@ -25,8 +25,11 @@ body {
   background: var(--dark);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  min-height: 100vh;
-  overflow-x: hidden;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
 }
 
 html:fullscreen,
@@ -59,7 +62,9 @@ html:-webkit-full-screen .screen {
 .screen {
   position: fixed;
   inset: 0;
-  overflow-y: auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -72,13 +77,13 @@ html:-webkit-full-screen .screen {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translateY(0) scale(1);
+  transform: none;
   z-index: 20;
 }
 
 /* ---------- Full-Screen Menu Backdrop ---------- */
 .menu-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
@@ -92,22 +97,26 @@ html:-webkit-full-screen .screen {
 }
 
 .menu-backdrop.dim {
+  inset: 0;
   filter: blur(5px) brightness(0.6);
-  transform: scale(1.03);
+  transform: none;
 }
 
 .menu-overlay {
   position: relative;
   z-index: 1;
-  min-height: 100vh;
-  min-height: 100dvh;
+  width: 100%;
+  height: 100%;
+  max-height: 100dvh;
   max-width: 1260px;
   margin: 0 auto;
-  padding: 24px clamp(18px, 4vw, 44px) 20px;
+  padding: clamp(14px, 2.4vh, 24px) clamp(16px, 3.6vw, 44px) clamp(12px, 2vh, 20px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 18px;
+  gap: clamp(10px, 1.8vh, 18px);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 /* Top Utility Bar */
@@ -229,11 +238,12 @@ html:-webkit-full-screen .screen {
 /* Main Stage & Hero */
 .menu-stage {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 28px;
-  padding: 12px 0 4px;
+  gap: clamp(14px, 2.5vh, 26px);
+  padding: 6px 0 4px;
 }
 
 .menu-hero {
@@ -545,13 +555,24 @@ html:-webkit-full-screen .screen {
   font-weight: 700;
 }
 
-/* ---------- Sub-Screens (Tracks / Cars / Settings) ---------- */
+/* ---------- Sub-Screens (Tracks / Cars / Player / Difficulty / Settings) ---------- */
+.sub-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 2.2vh, 24px) clamp(12px, 2vw, 24px);
+}
+
 .sub-shell {
   position: relative;
   z-index: 1;
-  max-width: 1080px;
-  margin: 28px auto;
-  padding: 24px;
+  width: min(1080px, 100%);
+  max-height: 100%;
+  margin: 0;
+  padding: clamp(16px, 2.2vh, 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: rgba(15, 19, 29, 0.9);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, .14);
@@ -560,39 +581,46 @@ html:-webkit-full-screen .screen {
 }
 
 .sub-shell.narrow {
-  max-width: 720px;
+  width: min(920px, 100%);
 }
 
 .sub-head {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
-  padding-bottom: 12px;
+  margin-bottom: clamp(8px, 1.4vh, 12px);
+  padding-bottom: clamp(8px, 1.4vh, 12px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .sub-head h2 {
-  font-size: clamp(22px, 3vw, 30px);
+  font-size: clamp(20px, 2.6vw, 28px);
   font-weight: 900;
   letter-spacing: -0.3px;
-  margin-top: 8px;
+  margin-top: 6px;
   color: #f8fafc;
 }
 
 .sub-note {
+  flex-shrink: 0;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 1.5;
-  margin-bottom: 16px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin-bottom: clamp(10px, 1.6vh, 16px);
 }
 
 /* Track Cards */
 .track-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+  align-content: start;
 }
 
 .choice-card {
@@ -651,9 +679,13 @@ html:-webkit-full-screen .screen {
 
 /* Car Showroom */
 .car-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -663,12 +695,15 @@ html:-webkit-full-screen .screen {
   border-radius: 14px;
   border: 1px solid var(--line);
   overflow: hidden;
-  min-height: 320px;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
 }
 
 .car-stage canvas {
   width: 100%;
-  height: 390px;
+  height: clamp(250px, 46dvh, 410px);
+  flex: 1 1 auto;
   display: block;
   cursor: grab;
   touch-action: none;
@@ -745,6 +780,7 @@ html:-webkit-full-screen .screen {
   padding: 6px 8px;
   font-size: 12.5px;
   max-width: 132px;
+  min-width: 0;
 }
 
 .preset-label {
@@ -777,7 +813,8 @@ html:-webkit-full-screen .screen {
 }
 
 .cust-field input[type="text"] {
-  width: 145px;
+  width: min(145px, 100%);
+  min-width: 0;
   padding: 6px 9px;
   border-radius: 7px;
   border: 1px solid var(--line);
@@ -911,33 +948,49 @@ html:-webkit-full-screen .screen {
   border: 1px solid rgba(255, 255, 255, .45);
 }
 
-/* Settings */
+/* Settings (Responsive 2-Column Grid — Fits 720p/1080p Without Scrollbars) */
 .settings-grid {
-  display: flex;
-  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  align-content: start;
 }
 
 .setting-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 13px;
   border-radius: 12px;
   background: var(--panel2);
   border: 1px solid var(--line);
 }
 
+.setting-row > div {
+  min-width: 0;
+}
+
 .setting-row label {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text);
   display: block;
 }
 
+.setting-row .hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
 .setting-row input[type="range"] {
-  width: 160px;
+  width: clamp(110px, 13vw, 152px);
+  flex-shrink: 0;
   accent-color: var(--red);
   cursor: pointer;
 }
@@ -1445,6 +1498,9 @@ table.board tr.you td {
 
 .pause-card {
   width: min(360px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
   background: linear-gradient(180deg, #161c2a, #0e121b);
   border: 1px solid rgba(255, 255, 255, .18);
   border-top: 4px solid var(--red);
@@ -1513,8 +1569,10 @@ table.board tr.you td {
 
 .results-card {
   width: min(560px, 100%);
-  max-height: 92%;
-  overflow-y: auto;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: linear-gradient(180deg, #161c2a, #0e121b);
   border: 1px solid rgba(255, 255, 255, .18);
   border-top: 4px solid var(--red);
@@ -1562,8 +1620,11 @@ table.board tr.you td {
 }
 
 .res-table-wrap {
-  max-height: 220px;
+  flex: 1 1 auto;
+  min-height: 90px;
+  max-height: min(240px, 34dvh);
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 4px 8px;
@@ -1571,6 +1632,7 @@ table.board tr.you td {
 }
 
 .res-actions {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -1606,17 +1668,21 @@ table.board tr.you td {
   .car-layout {
     grid-template-columns: 1fr;
   }
+
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 700px) {
   .menu-overlay {
-    padding: 16px 14px;
-    gap: 14px;
+    padding: 14px 14px;
+    gap: 12px;
   }
 
   .menu-stage {
     justify-content: flex-start;
-    gap: 18px;
+    gap: 16px;
   }
 
   .menu-start-btn {
@@ -1639,8 +1705,8 @@ table.board tr.you td {
   }
 
   .sub-shell {
-    margin: 12px;
-    padding: 16px;
+    margin: 0;
+    padding: 14px;
   }
 
   .swatch-grid {
@@ -4138,6 +4204,9 @@ html:-webkit-full-screen .launch-gate {
 
 .quit-modal-card {
   width: min(420px, 92vw);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 26px 26px 24px;
   border-radius: 18px;
   background: linear-gradient(180deg, rgba(20, 25, 38, 0.96), rgba(11, 14, 22, 0.98));
@@ -4209,6 +4278,9 @@ html:-webkit-full-screen .launch-gate {
 .shutdown-card {
   max-width: 560px;
   width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 36px 32px;
   border-radius: 20px;
   text-align: center;
