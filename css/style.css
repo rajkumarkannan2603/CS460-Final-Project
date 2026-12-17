@@ -341,10 +341,12 @@ html:-webkit-full-screen .screen {
   flex-shrink: 0;
 }
 
-/* Highlighted Hero Launch Button */
+/* Highlighted Hero Launch Button & Quit Game Action */
 .hero-cta-row {
   display: flex;
-  align-items: center;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .menu-start-btn {
@@ -3798,5 +3800,520 @@ html:-webkit-full-screen .cinematic-intro {
 
   .intro-speed-glow.high-speed {
     opacity: 0 !important;
+  }
+}
+
+
+/* ============================================================================
+   Cinematic "Click to Launch" Gate (Initial Render Screen)
+   Prevents Main Menu flash on load and activates Fullscreen + Audio + 3D Intro
+   in a single browser-approved user gesture.
+   ============================================================================ */
+.launch-gate {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 140;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  cursor: pointer;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(225, 6, 0, 0.22) 0%, rgba(10, 13, 21, 0.96) 54%, #05070c 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity .34s cubic-bezier(.22, 1, .36, 1), visibility .34s ease;
+}
+
+html:fullscreen .launch-gate,
+html:-webkit-full-screen .launch-gate {
+  width: 100%;
+  height: 100%;
+}
+
+.launch-gate.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.launch-gate.leaving {
+  opacity: 0;
+  visibility: visible;
+  pointer-events: none;
+}
+
+.launch-gate-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.28;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 76%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 76%);
+}
+
+.launch-gate-glow {
+  position: absolute;
+  width: 56vw;
+  height: 32vh;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(225, 6, 0, 0.34), transparent 70%);
+  filter: blur(28px);
+}
+
+.launch-gate.active .launch-gate-glow {
+  animation: launchGateBreath 3.2s ease-in-out infinite alternate;
+}
+
+@keyframes launchGateBreath {
+  from { opacity: 0.55; transform: scale(0.95); }
+  to   { opacity: 0.95; transform: scale(1.08); }
+}
+
+.launch-gate-card {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 680px;
+  padding: 20px;
+}
+
+.launch-gate-bars {
+  display: inline-flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  transform: skewX(-24deg);
+}
+
+.launch-gate-bars span {
+  width: 28px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 18px rgba(225, 6, 0, 0.85);
+}
+
+.launch-gate-bars span:nth-child(2) {
+  background: #ffffff;
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.7);
+}
+
+.launch-gate-kicker {
+  font-size: clamp(11px, 1.4vw, 13px);
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #cbd5e1;
+  text-transform: uppercase;
+}
+
+.launch-gate-title {
+  font-size: clamp(44px, 9vw, 96px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 2px;
+  line-height: 1.02;
+  color: #ffffff;
+  margin: 10px 0 28px;
+  text-shadow: 0 14px 38px rgba(0, 0, 0, 0.85), 0 0 42px rgba(225, 6, 0, 0.34);
+}
+
+.launch-gate-title span {
+  color: var(--red);
+  text-shadow: 0 0 34px rgba(225, 6, 0, 0.85);
+}
+
+.launch-gate-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: linear-gradient(135deg, #f2150c 0%, var(--red) 52%, #a80500 100%);
+  color: #ffffff;
+  font-size: clamp(15px, 2vw, 18px);
+  font-weight: 900;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 14px 38px rgba(225, 6, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), box-shadow .2s ease, filter .2s ease;
+}
+
+.launch-gate-btn::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -55%;
+  width: 40%;
+  height: 140%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+  transform: skewX(-24deg) translateX(0);
+}
+
+.launch-gate.active .launch-gate-btn::after {
+  animation: launchGateBtnSweep 2.6s cubic-bezier(.22, 1, .36, 1) infinite;
+}
+
+@keyframes launchGateBtnSweep {
+  0%   { transform: skewX(-24deg) translateX(0); opacity: 0; }
+  12%  { opacity: 1; }
+  45%  { transform: skewX(-24deg) translateX(480%); opacity: 0; }
+  100% { transform: skewX(-24deg) translateX(480%); opacity: 0; }
+}
+
+.launch-gate-btn:hover {
+  transform: translateY(-2px) scale(1.02);
+  filter: brightness(1.08);
+  box-shadow: 0 18px 46px rgba(225, 6, 0, 0.62), 0 0 28px rgba(225, 6, 0, 0.4);
+}
+
+.launch-gate-btn:active {
+  transform: scale(0.97);
+}
+
+.launch-gate-btn .lg-arrow {
+  transition: transform .18s ease;
+}
+
+.launch-gate-btn:hover .lg-arrow {
+  transform: translateX(4px);
+}
+
+.launch-gate-hint {
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.launch-gate-hint kbd {
+  background: rgba(16, 20, 32, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-gate.active .launch-gate-glow,
+  .launch-gate.active .launch-gate-btn::after {
+    animation: none !important;
+  }
+}
+
+
+/* ============================================================================
+   Main Menu "QUIT GAME" Button, Confirmation Modal & Shutdown Fallback Screen
+   Matches the red-and-black motorsport theme; GPU-composited transitions only.
+   ============================================================================ */
+.menu-quit-btn {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  border-radius: 14px;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(24, 29, 43, 0.88), rgba(12, 15, 24, 0.94));
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(225, 6, 0, 0.42);
+  color: var(--text);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1),
+              border-color .18s ease,
+              background .18s ease,
+              box-shadow .18s ease;
+}
+
+.menu-quit-btn::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  left: -55%;
+  width: 42%;
+  height: 140%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  transform: skewX(-24deg) translateX(0);
+  opacity: 0;
+}
+
+.menu-quit-btn:hover {
+  transform: translateY(-2px);
+  border-color: rgba(225, 6, 0, 0.85);
+  background: linear-gradient(180deg, rgba(46, 16, 20, 0.92), rgba(20, 12, 18, 0.96));
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.55), 0 0 24px rgba(225, 6, 0, 0.28);
+}
+
+.menu-quit-btn:hover::after {
+  opacity: 1;
+  animation: racingLightSweep .58s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.menu-quit-btn:active {
+  transform: scale(0.97);
+}
+
+.menu-quit-btn .quit-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(225, 6, 0, 0.18);
+  border: 1px solid rgba(225, 6, 0, 0.5);
+  color: #ff5a52;
+  font-size: 17px;
+  font-weight: 800;
+  transition: background .18s ease, color .18s ease;
+}
+
+.menu-quit-btn:hover .quit-icon {
+  background: rgba(225, 6, 0, 0.34);
+  color: #ffffff;
+}
+
+.menu-quit-btn .m-title {
+  display: block;
+  font-size: 16px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.menu-quit-btn .m-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* Quit Confirmation Modal */
+.quit-modal {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 7, 12, 0.76);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .24s cubic-bezier(.22, 1, .36, 1), visibility .24s ease;
+}
+
+.quit-modal.show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.quit-modal-card {
+  width: min(420px, 92vw);
+  padding: 26px 26px 24px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(20, 25, 38, 0.96), rgba(11, 14, 22, 0.98));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: 3px solid var(--red);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), 0 0 36px rgba(225, 6, 0, 0.22);
+  text-align: center;
+  transform: translateY(14px) scale(0.96);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1);
+}
+
+.quit-modal.show .quit-modal-card {
+  transform: translateY(0) scale(1);
+}
+
+.quit-modal-card h2 {
+  font-size: 24px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.4px;
+  margin-top: 12px;
+  color: #f8fafc;
+}
+
+.quit-modal-msg {
+  margin: 10px 0 22px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.quit-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.quit-modal-actions button.action {
+  padding: 11px 16px;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+/* Smooth Shutdown Fallback Screen (Zero Idle Animations Once Shown) */
+.shutdown-screen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 44%, rgba(225, 6, 0, 0.18) 0%, rgba(8, 11, 17, 0.97) 58%, #04060a 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .48s cubic-bezier(.22, 1, .36, 1), visibility .48s ease;
+}
+
+.shutdown-screen.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.shutdown-card {
+  max-width: 560px;
+  width: 100%;
+  padding: 36px 32px;
+  border-radius: 20px;
+  text-align: center;
+  background: linear-gradient(180deg, rgba(19, 23, 34, 0.92), rgba(10, 13, 20, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 3px solid var(--red);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.78), 0 0 42px rgba(225, 6, 0, 0.18);
+  transform: translateY(18px) scale(0.96);
+  transition: transform .52s cubic-bezier(.22, 1, .36, 1);
+}
+
+.shutdown-screen.active .shutdown-card {
+  transform: translateY(0) scale(1);
+}
+
+.shutdown-bars {
+  display: inline-flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  transform: skewX(-24deg);
+}
+
+.shutdown-bars span {
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 14px rgba(225, 6, 0, 0.75);
+}
+
+.shutdown-bars span:nth-child(2) {
+  background: #ffffff;
+}
+
+.shutdown-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 3.2px;
+  color: #9aa3b2;
+  text-transform: uppercase;
+}
+
+.shutdown-title {
+  font-size: clamp(26px, 4.4vw, 38px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1.12;
+  color: #ffffff;
+  margin: 12px 0 14px;
+  text-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+.shutdown-title span {
+  color: var(--red);
+}
+
+.shutdown-sub {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin-bottom: 26px;
+}
+
+.shutdown-relaunch-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(135deg, #f2150c, var(--red) 55%, #a80500);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgba(225, 6, 0, 0.42);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), filter .18s ease, box-shadow .18s ease;
+}
+
+.shutdown-relaunch-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+  box-shadow: 0 16px 40px rgba(225, 6, 0, 0.56);
+}
+
+.shutdown-relaunch-btn:active {
+  transform: scale(0.97);
+}
+
+@media (max-width: 600px) {
+  .menu-quit-btn {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .shutdown-card {
+    padding: 28px 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-quit-btn:hover::after {
+    animation: none !important;
   }
 }

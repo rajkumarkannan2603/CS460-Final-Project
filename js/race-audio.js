@@ -1033,6 +1033,63 @@
     });
   }
 
+  // Smooth descending cockpit power-down cue on Quit Game confirmation
+  function playShutdown() {
+    if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+    var osc = ctx.createOscillator();
+    var sub = ctx.createOscillator();
+    var flt = ctx.createBiquadFilter();
+    var g = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.30);
+
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(120, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.32);
+
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(1400, now);
+    flt.frequency.exponentialRampToValueAtTime(260, now + 0.32);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+
+    osc.connect(flt);
+    sub.connect(flt);
+    flt.connect(g);
+    g.connect(envBus);
+    osc.start(now); sub.start(now);
+    osc.stop(now + 0.36); sub.stop(now + 0.36);
+  }
+
+  // Stop all music, sound effects, continuous oscillators, and suspend AudioContext
+  function shutdown() {
+    stopMusic();
+    crowdTarget = 0;
+    crowdBoost = 0;
+    if (!initialized || !ctx) return;
+    var now = ctx.currentTime;
+    try {
+      if (masterGain) masterGain.gain.setTargetAtTime(0, now, 0.015);
+      if (musicGain) musicGain.gain.setTargetAtTime(0, now, 0.015);
+      if (engGain) engGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (windGain) windGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (screechGain) screechGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (gravelGain) gravelGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (crowdGain) crowdGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (crowdMidGain) crowdMidGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (crowdHighGain) crowdHighGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (ctx.state === 'running' && typeof ctx.suspend === 'function') {
+        var sp = ctx.suspend();
+        if (sp && typeof sp.catch === 'function') sp.catch(function () {});
+      }
+    } catch (e) { /* ignore shutdown audio errors */ }
+  }
+
   function setMuted(m) {
     muted = !!m;
     applyBusVolumes(false);
@@ -1087,6 +1144,8 @@
     playIntroIgnition: playIntroIgnition,
     playIntroFlyby: playIntroFlyby,
     playIntroLogoHit: playIntroLogoHit,
+    playShutdown: playShutdown,
+    shutdown: shutdown,
     setCrowdLevel: setCrowdLevel,
     triggerCrowdCheer: triggerCrowdCheer,
     setMuted: setMuted,

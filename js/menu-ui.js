@@ -107,14 +107,58 @@
   var loaderRafId = 0;
   var isLoadingTransition = false;
   var assetsPreloaded = false;
+  var quitModalOpen = false;
+  var gameShutDown = false;
+  var shutdownAudioTimer = 0;
 
   // Cinematic Launch Intro state (plays strictly once per game launch)
+  var launchGateActive = false;
+  var launchGateTimer = 0;
   var introHasPlayed = false;
   var introPlaying = false;
   var introCurrentStage = 0;
   var introAudioCheckTimer = 0;
   var introLeaveTimer = 0;
   var autoFullscreenPending = !(prefs.settings && prefs.settings.fullscreen === false);
+
+  function dismissLaunchGate(immediate) {
+    launchGateActive = false;
+    clearTimeout(launchGateTimer);
+    var gate = $('launch-gate');
+    if (!gate) return;
+    if (immediate) {
+      gate.classList.remove('active', 'leaving');
+      gate.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    gate.classList.remove('active');
+    gate.classList.add('leaving');
+    launchGateTimer = setTimeout(function () {
+      gate.classList.remove('leaving');
+      gate.setAttribute('aria-hidden', 'true');
+    }, 360);
+  }
+
+  function activateFromLaunchGate() {
+    if (!launchGateActive) return;
+    autoFullscreenPending = false;
+
+    // Single synchronous user-gesture activation: Fullscreen + Audio + 3D Cinematic Intro
+    var wantFs = !(prefs.settings && prefs.settings.fullscreen === false);
+    if (wantFs && window.F1Race && window.F1Race.setFullscreen && !window.F1Race.isFullscreen()) {
+      window.F1Race.setFullscreen(true, function () {
+        syncIntroPrompt();
+      });
+    }
+    if (window.RaceAudio && window.RaceAudio.unlock) {
+      window.RaceAudio.unlock(function () {
+        syncIntroPrompt();
+      });
+    }
+
+    dismissLaunchGate(false);
+    startLaunchIntro();
+  }
 
   var INTRO_CAPTIONS = [
     { tag: '01 · GRID IGNITION',    title: 'V6 HYBRID STARTUP' },
@@ -488,6 +532,94 @@
     var tName = (tracks[prefs.trackId] && tracks[prefs.trackId].name) || 'Grand Prix Circuit';
     var dfObj = DIFFICULTY_INFO.find(function (d) { return d.id === prefs.difficulty; }) || DIFFICULTY_INFO[1];
     return tName + ' · ' + dfObj.name + ' AI';
+  }
+
+  function openQuitModal() {
+    if (gameShutDown || isLoadingTransition) return;
+    var modal = $('quit-modal');
+    if (!modal) return;
+    playClick();
+    quitModalOpen = true;
+    modal.classList.add('show');
+    modal.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeQuitModal(silent) {
+    if (!quitModalOpen) return;
+    quitModalOpen = false;
+    if (!silent) playBack();
+    var modal = $('quit-modal');
+    if (modal) {
+      modal.classList.remove('show');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function executeGameShutdown() {
+    if (gameShutDown) return;
+    gameShutDown = true;
+    closeQuitModal(true);
+
+    // 1. Save player preferences & preserve race records safely before exit
+    persist();
+
+    // 2. Play smooth cockpit power-down cue, then halt all audio completely
+    if (window.RaceAudio) {
+      if (window.RaceAudio.playShutdown) window.RaceAudio.playShutdown();
+      clearTimeout(shutdownAudioTimer);
+      shutdownAudioTimer = setTimeout(function () {
+        if (window.RaceAudio && window.RaceAudio.shutdown) window.RaceAudio.shutdown();
+      }, 340);
+    }
+
+    // 3. Stop all showroom RAF loops, loader loops, timers & Three.js engine rendering
+    if (previewRafId) { cancelAnimationFrame(previewRafId); previewRafId = 0; }
+    if (drvRafId) { cancelAnimationFrame(drvRafId); drvRafId = 0; }
+    if (loaderRafId) { cancelAnimationFrame(loaderRafId); loaderRafId = 0; }
+    clearTimeout(loaderTimerMid);
+    clearTimeout(loaderTimerOut);
+    clearTimeout(loaderTimerEnd);
+    clearTimeout(launchGateTimer);
+    clearTimeout(introAudioCheckTimer);
+    clearTimeout(introLeaveTimer);
+    isLoadingTransition = false;
+    introPlaying = false;
+    launchGateActive = false;
+    autoFullscreenPending = false;
+
+    if (window.F1Race && window.F1Race.shutdown) {
+      window.F1Race.shutdown();
+    }
+
+    // 4. Exit Fullscreen Mode cleanly if currently active
+    if (window.F1Race && window.F1Race.isFullscreen && window.F1Race.isFullscreen()) {
+      if (window.F1Race.setFullscreen) window.F1Race.setFullscreen(false);
+    }
+
+    // 5. Hide all active game screens & reveal smooth shutdown screen
+    document.querySelectorAll('.screen').forEach(function (el) {
+      el.classList.remove('active', 'intro-mode');
+    });
+    ['launch-gate', 'screen-intro', 'race-loader'].forEach(function (id) {
+      var el = $(id);
+      if (el) {
+        el.classList.remove('active', 'leaving');
+        el.setAttribute('aria-hidden', 'true');
+      }
+    });
+    activeScreen = 'shutdown-screen';
+
+    var shutdownEl = $('shutdown-screen');
+    if (shutdownEl) {
+      shutdownEl.setAttribute('aria-hidden', 'false');
+      void shutdownEl.offsetWidth;
+      shutdownEl.classList.add('active');
+    }
+
+    // 6. Attempt to close the browser tab; if blocked by browser security, shutdown screen remains visible
+    try {
+      if (typeof window.close === 'function') window.close();
+    } catch (e) { /* browsers block window.close() on user-opened tabs; fallback screen handles it */ }
   }
 
   function persist() {
@@ -1334,6 +1466,7 @@
       });
     };
     var requestDefaultFullscreenOnce = function (e) {
+      if (launchGateActive) return; // handled synchronously inside Click-to-Launch click/keydown gesture
       if (!autoFullscreenPending) {
         clearAutoFullscreenListeners();
         return;
@@ -1365,6 +1498,21 @@
       autoFullscreenPending = false;
     }
 
+    var gateEl = $('launch-gate');
+    var gateBtn = $('btn-click-launch');
+    if (gateEl) gateEl.addEventListener('click', function (e) {
+      if (!launchGateActive) return;
+      if (e && e.stopPropagation) e.stopPropagation();
+      clearAutoFullscreenListeners();
+      activateFromLaunchGate();
+    });
+    if (gateBtn) gateBtn.addEventListener('click', function (e) {
+      if (!launchGateActive) return;
+      if (e && e.stopPropagation) e.stopPropagation();
+      clearAutoFullscreenListeners();
+      activateFromLaunchGate();
+    });
+
     var skipIntroBtn = $('btn-skip-intro');
     if (skipIntroBtn) skipIntroBtn.addEventListener('click', function (e) {
       if (e && e.stopPropagation) e.stopPropagation();
@@ -1380,6 +1528,27 @@
         window.F1Race.setFullscreen(true, syncIntroPrompt);
       }
       syncIntroPrompt();
+    });
+
+    var btnQuit = $('btn-menu-quit');
+    if (btnQuit) btnQuit.addEventListener('click', openQuitModal);
+
+    var btnQuitCancel = $('btn-quit-cancel');
+    if (btnQuitCancel) btnQuitCancel.addEventListener('click', function () { closeQuitModal(false); });
+
+    var btnQuitConfirm = $('btn-quit-confirm');
+    if (btnQuitConfirm) btnQuitConfirm.addEventListener('click', executeGameShutdown);
+
+    var quitModalEl = $('quit-modal');
+    if (quitModalEl) quitModalEl.addEventListener('click', function (e) {
+      if (e && e.target === quitModalEl) closeQuitModal(false);
+    });
+
+    var btnRelaunch = $('btn-relaunch-game');
+    if (btnRelaunch) btnRelaunch.addEventListener('click', function () {
+      if (window.location && typeof window.location.reload === 'function') {
+        window.location.reload();
+      }
     });
 
     var btnStart = $('btn-menu-start');
@@ -1444,6 +1613,21 @@
     });
 
     window.addEventListener('keydown', function (e) {
+      if (quitModalOpen) {
+        if (e.key === 'Escape') {
+          if (e.preventDefault) e.preventDefault();
+          closeQuitModal(false);
+        }
+        return;
+      }
+      if (launchGateActive) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          if (e.preventDefault) e.preventDefault();
+          clearAutoFullscreenListeners();
+          activateFromLaunchGate();
+        }
+        return;
+      }
       if (introPlaying) {
         if (e.key === 'Escape' && window.F1Race && window.F1Race.isFullscreen && window.F1Race.isFullscreen()) {
           return; // allow ESC to exit fullscreen gracefully without unexpected intro jump
@@ -1624,7 +1808,7 @@
     }
 
     // Single delegated hover SFX listener (covers all static & dynamically rendered buttons/cards without duplicates)
-    var HOVER_SEL = '.menu-start-btn, .menu-btn, .top-utility-btn, .choice-card, .swatch, .avatar-card, button.action, .pause-btn, .intro-skip-btn';
+    var HOVER_SEL = '.menu-start-btn, .menu-quit-btn, .menu-btn, .top-utility-btn, .choice-card, .swatch, .avatar-card, button.action, .pause-btn, .intro-skip-btn, .launch-gate-btn, .shutdown-relaunch-btn';
     var lastHoverEl = null;
     document.addEventListener('pointerover', function (e) {
       var target = e.target && e.target.closest ? e.target.closest(HOVER_SEL) : null;
@@ -1684,12 +1868,35 @@
     updateSummaryBadges();
     bindEvents();
     syncMuteButtons();
-    // Attempt immediate background music playback on load; if blocked by browser autoplay,
-    // unlockOnce + #intro-audio-hint handle graceful unlock on first interaction.
-    if (window.RaceAudio && window.RaceAudio.tryAutoplay) {
-      window.RaceAudio.tryAutoplay();
+
+    // Strict Launch Sequence:
+    // 1. Main Menu stays hidden on initial HTML render (never flashes before intro/loading).
+    // 2. If default Fullscreen is enabled & browser blocks automatic fullscreen without a gesture,
+    //    display the cinematic "Click to Launch" gate -> single click activates Fullscreen, Audio & 3D Intro.
+    // 3. Intro -> "LOADING F1 GRAND PRIX..." (0%-100% + preload) -> Main Menu.
+    var hasIntro = !!(window.F1Race && window.F1Race.startIntro);
+    if (!hasIntro) {
+      dismissLaunchGate(true);
+      showScreen('screen-menu');
+      return;
     }
-    // Play the 7-second real-time 3D cinematic intro strictly once on initial game launch
-    startLaunchIntro();
+
+    var wantDefaultFs = !(prefs.settings && prefs.settings.fullscreen === false);
+    var fsSupported = !!(window.F1Race.isFullscreenSupported && window.F1Race.isFullscreenSupported());
+    var alreadyFs = !!(window.F1Race.isFullscreen && window.F1Race.isFullscreen());
+    var gateEl = $('launch-gate');
+
+    if (wantDefaultFs && fsSupported && !alreadyFs && gateEl) {
+      launchGateActive = true;
+      activeScreen = 'launch-gate';
+      gateEl.classList.add('active');
+      gateEl.setAttribute('aria-hidden', 'false');
+    } else {
+      dismissLaunchGate(true);
+      if (window.RaceAudio && window.RaceAudio.tryAutoplay) {
+        window.RaceAudio.tryAutoplay();
+      }
+      startLaunchIntro();
+    }
   });
 })();

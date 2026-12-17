@@ -53,22 +53,25 @@ The entire application runs **100% on the client side** with zero backend server
 
 ## Game Screenshots
 
-> **Screenshot Capture Note:** Automated browser screenshot capture was unavailable in the documentation environment (Chrome DevTools remote debugging was not active). To keep this README free of fabricated or external placeholder imagery, capture real screenshots from the live build and save them into `docs/screenshots/` using the filenames below.
+| Launch Screen | Cinematic 3D Intro |
+| :---: | :---: |
+| ![Launch Screen](assets/screenshots/01-launch-screen.png)<br>*Clean Click-to-Launch gate activating Fullscreen, Audio & Intro* | ![Cinematic 3D Intro](assets/screenshots/02-cinematic-intro.png)<br>*Real-time 3D broadcast intro with 10-car launch & Skip Intro* |
 
-| Planned File Path | Scene / Feature to Capture |
-| :--- | :--- |
-| `docs/screenshots/01-main-menu.png` | Full-screen Main Menu with active track, livery, driver, and difficulty pills |
-| `docs/screenshots/02-gameplay-chase.png` | Live racing gameplay from the close Chase camera with HUD, speedometer, and minimap |
-| `docs/screenshots/03-gameplay-cockpit.png` | Cockpit camera perspective showing the halo, mirrors, and racing line ahead |
-| `docs/screenshots/04-car-showroom.png` | 3D Car Customization Garage with rotating brushed-metal turntable and studio lighting |
-| `docs/screenshots/05-driver-selection.png` | Choose Your Driver & Grid screen showcasing the stylized 3D racing driver avatar |
-| `docs/screenshots/06-tracks-selector.png` | Circuit Selector displaying all three track layouts (Classic, Monza Bowl, Street Hairpin) |
-| `docs/screenshots/07-natural-environment.png` | Wide Orbit view highlighting procedural rolling hills, layered mountains, and wooded terrain |
-| `docs/screenshots/08-spectators-grandstand.png` | Trackside spectators, waving flags, fan banners, and stadium grandstand architecture |
-| `docs/screenshots/09-settings-fullscreen.png` | Game & Audio Settings screen with Graphics Quality selector and Fullscreen Mode switch |
-| `docs/screenshots/10-race-results.png` | Post-race checkered flag Results Overlay with podium classification and lap times |
+| Main Menu | Track Selection |
+| :---: | :---: |
+| ![Main Menu](assets/screenshots/03-main-menu.png)<br>*Full-screen motorsport hub with Start Race, Quit Game & setup pills* | ![Track Selection](assets/screenshots/04-track-selection.png)<br>*Three spline circuits with live Canvas 2D circuit previews* |
 
-Once the PNG files are added to `docs/screenshots/`, render them in this section using standard relative Markdown links (e.g., `![Live Racing Gameplay](docs/screenshots/02-gameplay-chase.png)`).
+| Car Customization Showroom | Player Customization |
+| :---: | :---: |
+| ![Car Customization Showroom](assets/screenshots/05-car-customization.png)<br>*Studio-lit 3D rotating turntable with livery, wing & decal controls* | ![Player Customization](assets/screenshots/player-customization.png)<br>*Stylized 3D racing driver avatar, identity, grid size & suit variants* |
+
+| Game & Audio Settings | Live Racing Gameplay |
+| :---: | :---: |
+| ![Game & Audio Settings](assets/screenshots/06-settings.png)<br>*Laps, camera, live graphics quality, Fullscreen Mode & volume buses* | ![Live Racing Gameplay](assets/screenshots/07-racing-gameplay.png)<br>*Close Chase camera, 353 km/h telemetry HUD, minimap & countryside* |
+
+| Race Results |
+| :---: |
+| ![Race Results](assets/screenshots/08-race-results.png)<br>*Checkered-flag classification overlay with finish times & Race Again* |
 
 ---
 
@@ -83,11 +86,11 @@ Once the PNG files are added to `docs/screenshots/`, render them in this section
 - **Animated Spectators & Synchronized Crowd Cheering:** Up to 188 instanced stylized fans (seated and standing) wearing team jerseys, caps with brims, and sunglasses, waving flags and fan banners, turning their heads to follow passing cars, and cheering louder during proximity fly-bys, overtakes, race launch, and finish celebrations.
 - **Three Camera Perspectives:** Close, responsive **Chase** camera, immersive **Cockpit** camera, and panoramic **Orbit** camera, plus an animated starting-grid countdown camera sweep.
 - **Continuous Procedural Motorsport Audio & Racing SFX:** A single centralized Web Audio API engine synthesizes a seamless 128-step (8-bar A/B) motorsport soundtrack (electronic beats, driving synth bass, cinematic pads, pulse arp, and lead motif) that plays continuously across every screen without restarting, handles browser autoplay restrictions automatically, smoothly ducks volume during live racing, and pairs with racing-themed UI sound effects (hover tick, mechanical click, F1 Start Race rev, track/car selection cues, back transition, victory fanfare), real-time F1 engine RPM harmonics, gear-shift pops, braking tyre screech, gravel rumble, wind rush, 3-band crowd cheering, and independent volume sliders + master mute.
-- **Real-Time 3D Cinematic Launch Intro & Post-Intro Loading Screen:** Plays a 7-second, 4-act real-time Three.js broadcast intro once per launch—reusing the existing 3D F1 cars, countryside track, lighting, and 4-tap radial motion blur—featuring grid engine startup revs, a full-pack launch fly-by, a 320 km/h DRS overtaking battle, an animated **"F1 GRAND PRIX"** logo reveal with light-sweep flare, continuous racing soundtrack & engine SFX, graceful browser autoplay handling, Fullscreen support, and a **Skip Intro** button (`Esc` / `Space` / `Enter`). Immediately after the intro completes (or is skipped), a ~2.4-second cinematic loading screen (`LOADING F1 GRAND PRIX...`) displays an animated F1 car, moving speed lines, and a live `0%–100%` progress bar while preloading menu and track assets before transitioning smoothly into the Main Menu.
+- **Real-Time 3D Cinematic Launch Intro & Post-Intro Loading Screen:** Starts with the Main Menu hidden from the initial HTML render and displays a clean, minimal **"Click to Launch"** gate (whenever automatic browser fullscreen requires a gesture) that activates **Fullscreen Mode**, **Web Audio**, and a 7-second, 4-act real-time Three.js broadcast intro in a single click—reusing the existing 3D F1 cars, countryside track, lighting, and 4-tap radial motion blur—featuring grid engine startup revs, a full-pack launch fly-by, a 320 km/h DRS overtaking battle, an animated **"F1 GRAND PRIX"** logo reveal, continuous racing soundtrack & engine SFX, and a **Skip Intro** button (`Esc` / `Space` / `Enter`). Immediately after the intro completes (or is skipped), a ~2.4-second cinematic loading screen (`LOADING F1 GRAND PRIX...`) displays an animated F1 car, moving speed lines, and a live `0%–100%` progress bar while preloading menu and track assets before revealing the Main Menu for the first time.
 - **Interactive Motorsport UI & Racing Loading Transitions:** GPU-accelerated (`transform`/`opacity`) red-and-black interface with diagonal racing light-sweep hovers, subtle red glow accents, tactile click scaling, animated selection indicators, smooth screen transitions, and racing-themed loading overlays with an animated SVG F1 car, moving speed lines, scrolling kerb dashes, and live `0%–100%` progress bar across launch (`LOADING F1 GRAND PRIX...`), starting a race (`PREPARING YOUR RACE...`), and returning to the main menu (`RETURNING TO MENU...`).
 - **Modern Racing HUD & Dual Controls:** Live position, lap counter (`3`, `5`, or `10` laps), race timer, gear and arc speedometer, live leaderboard, pre-baked track minimap, 5 red F1 starting lights, keyboard (`WASD` / Arrow keys + `Esc` pause), and touch/mouse analog **Virtual Joystick**.
 - **Default Fullscreen Mode, Quality Presets & Adaptive Resolution:** Fullscreen Mode is enabled by default (`settings.fullscreen = true`) and automatically requested on `document.documentElement` upon the first user interaction—playing the cinematic intro, menus, garages, loading overlays, and races seamlessly in fullscreen without exiting when starting or quitting races, while retaining an ON/OFF toggle in Settings, Pause Menu sync, native `Esc` exit, graceful fallback when restricted by the browser, live-switchable **Low / Medium / High** graphics presets, and smooth adaptive resolution scaling.
-- **Persistent Player Preferences:** Automatic `localStorage` persistence for track selection, livery colors, driver identity, difficulty, laps, camera, graphics quality, and audio levels.
+- **Persistent Player Preferences, Race Records & Clean Quit Game Flow:** Automatic `localStorage` persistence for track selection, livery colors, driver identity, difficulty, laps, camera, graphics quality, audio levels, and race records (`racesCompleted`, `wins`, `bestPosition`, per-track `bestTimes`). Includes a racing-themed **Quit Game** button on the Main Menu with a confirmation popup (*"Are you sure you want to quit the game?"*), smooth power-down audio cue, complete audio/animation/WebGL shutdown (`RaceAudio.shutdown()` + `F1Race.shutdown()`), Fullscreen exit, browser tab-close attempt (`window.close()`), and a clean shutdown fallback screen (*"Thanks for playing F1 Grand Prix!"* + **Relaunch Game** button).
 
 ---
 
@@ -104,13 +107,13 @@ Three.js, WebGL, and GLSL operate at distinct layers of the graphics stack in th
 | **WebGL** | GPU Rendering API | Hardware-accelerated rasterization, depth/shadow passes, instanced draw calls, and offscreen FBO post-processing via `THREE.WebGLRenderer` | [`js/threejs-race.js`](js/threejs-race.js), [`js/menu-ui.js`](js/menu-ui.js) |
 | **GLSL** | GPU Shading Language | Custom Rayleigh/Mie atmospheric sky shader, 4-tap radial motion-blur post-processing shader, GPU wind-sway vertex injection, and world-space terrain macro-noise fragment injection | [`js/natural-environment.js`](js/natural-environment.js), [`js/threejs-race.js`](js/threejs-race.js) |
 | **JavaScript (ES5/ES6)** | Application Logic | Modular IIFE architecture for racing physics, spline math, rule-based AI, procedural geometry, EDT distance field, HUD updates, and menu routing | [`js/threejs-race.js`](js/threejs-race.js), [`js/natural-environment.js`](js/natural-environment.js), [`js/menu-ui.js`](js/menu-ui.js), [`js/race-audio.js`](js/race-audio.js), [`js/race-storage.js`](js/race-storage.js) |
-| **HTML5** | Application Structure | Single-page screen architecture, WebGL `<canvas>` stages, SVG speedometer gauge, cinematic launch intro overlay (`#screen-intro`), inline SVG F1 loading overlay (`#race-loader`), accessible controls, and HUD overlays | [`index.html`](index.html) |
-| **CSS3** | UI Styling & Layout | Motorsport red-and-black theme, cinematic intro letterbox/flare/logo-reveal animations, GPU-friendly hover light-sweeps, click scaling, animated selection indicators, racing loading screen animations, transparent HUD cards, custom toggle switches, responsive breakpoints, `prefers-reduced-motion` support, and `:fullscreen` layout rules | [`css/style.css`](css/style.css) |
+| **HTML5** | Application Structure | Single-page screen architecture with hidden initial Main Menu, cinematic **Click to Launch** gate (`#launch-gate`), WebGL `<canvas>` stages, SVG speedometer gauge, launch intro overlay (`#screen-intro`), inline SVG F1 loading overlay (`#race-loader`), accessible controls, and HUD overlays | [`index.html`](index.html) |
+| **CSS3** | UI Styling & Layout | Motorsport red-and-black theme, Click-to-Launch gate, cinematic intro letterbox/flare/logo-reveal animations, GPU-friendly hover light-sweeps, click scaling, animated selection indicators, racing loading screen animations, transparent HUD cards, custom toggle switches, responsive breakpoints, `prefers-reduced-motion` support, and `:fullscreen` layout rules | [`css/style.css`](css/style.css) |
 | **Canvas 2D API** | Procedural Textures & 2D HUD | Runtime synthesis of asphalt/bump/roughness maps, grass/gravel textures, 2×2 twill carbon fiber, tyre treads/sidewalls, car liveries, racing numbers, driver suits, banners, and pre-baked minimap | [`js/natural-environment.js`](js/natural-environment.js), [`js/threejs-race.js`](js/threejs-race.js), [`js/menu-ui.js`](js/menu-ui.js) |
 | **Web Audio API** | Procedural Sound Engine | Single-context real-time audio graph with 128-step lookahead motorsport music sequencer, gameplay volume ducking, async browser autoplay unlock, intro ignition/Doppler fly-by/logo cues, multi-harmonic F1 engine, 3-band crowd synth, independent volume buses, and racing-themed UI SFX | [`js/race-audio.js`](js/race-audio.js) |
-| **Web Storage (`localStorage`)** | Client-Side Persistence | Saving and restoring car livery, driver avatar, grid size, difficulty, track, laps, camera, graphics quality, and audio preferences | [`js/race-storage.js`](js/race-storage.js) |
-| **Fullscreen API** | Browser Viewport Control | Default fullscreen on first user interaction (`document.documentElement`), persisting across the cinematic intro, menus, garages, loading transitions, and gameplay with graceful fallback, Settings/Pause sync, `Esc` exit, and multi-pass auto-resize | [`js/threejs-race.js`](js/threejs-race.js), [`js/menu-ui.js`](js/menu-ui.js), [`js/race-storage.js`](js/race-storage.js) |
-| **Git & GitHub / GitHub Pages** | Version Control & Hosting | Static client-side deployment with cache-busting asset query versioning (`?v=9`) | [`index.html`](index.html) |
+| **Web Storage (`localStorage`)** | Client-Side Persistence | Saving and restoring car livery, driver avatar, grid size, difficulty, track, laps, camera, graphics quality, audio preferences, and race records (`recordRaceResult`) | [`js/race-storage.js`](js/race-storage.js) |
+| **Fullscreen API** | Browser Viewport Control | Default fullscreen (`settings.fullscreen = true`) activated via single-click **Click to Launch** gate or first user interaction on `document.documentElement`, persisting across the intro, loading screen, menus, garages, and gameplay with Settings/Pause sync, `Esc` exit, clean exit on Quit Game, graceful browser restriction fallback, and multi-pass auto-resize | [`js/threejs-race.js`](js/threejs-race.js), [`js/menu-ui.js`](js/menu-ui.js), [`js/race-storage.js`](js/race-storage.js) |
+| **Git & GitHub / GitHub Pages** | Version Control & Hosting | Static client-side deployment with cache-busting asset query versioning (`css/style.css?v=12`, scripts `?v=11`) | [`index.html`](index.html) |
 
 > *Note:* Legacy standalone CS460 course demonstration files (`js/babylon-webgpu.js`, `js/webgl-utils.js`, `js/xtk-constellation.js`, `ar/ar-scene.html`) remain in the repository for archival reference but are **not** loaded by `index.html` and are not part of the active racing game stack.
 
@@ -199,7 +202,8 @@ F1 GRAND PRIX/
 ├── README.md                    # Technical project documentation
 ├── GEMINI.md                    # Persistent workspace development rule (mandatory README sync on updates)
 ├── assets/
-│   └── menu-bg.svg              # Vector motorsport backdrop graphic for menu screens
+│   ├── menu-bg.svg              # Vector motorsport backdrop graphic for menu screens
+│   └── screenshots/             # Live 1280x720 gameplay & UI screenshots embedded in README.md
 ├── css/
 │   └── style.css                # Red-and-black motorsport UI, cinematic intro, light-sweep/loading animations & fullscreen
 ├── js/
@@ -441,6 +445,7 @@ flowchart LR
 | **Car Livery / Stripe / Reset** | `playCarSelect()` | Brief filtered throttle blip (`145 → 295 → 175 Hz`) + paddock switch click |
 | **Back / Done / Exit to Menu** | `playBack()` | Smooth descending UI transition tone (`640 → 380 Hz`) |
 | **Intro Engine Ignition / Fly-By / Logo** | `playIntroIgnition()`, `playIntroFlyby()`, `playIntroLogoHit()` | V6 twin-blip startup rev, high-speed Doppler pack pass + wind rush, and sub-bass logo impact chord |
+| **Quit Game Power-Down** | `playShutdown()` | Smooth descending cockpit power-down tone (`480 → 140 Hz` + sub fade) before `RaceAudio.shutdown()` halts all music and suspends the `AudioContext` |
 | **Race Completion** | `playCelebration()` | Checkered-flag D-major synth fanfare (`D5–F#5–A5–D6`) + stadium crowd roar surge |
 
 - **Dynamic Engine & Event-Synchronized Crowd Cheering:** Engine pitch and low-pass cutoff track vehicle speed ratio, gear wrap, and throttle input with upshift/downshift pitch pops (`playGearShift`). `setCrowdLevel()` and `triggerCrowdCheer()` modulate the 3-band crowd synthesizer organically during grandstand fly-bys, overtakes, race launch ("GO!"), and finish celebrations. All audio buses persist via `RaceStorage` and continue seamlessly across Fullscreen transitions.
@@ -461,11 +466,16 @@ The race engine runs on a continuous `requestAnimationFrame()` loop using delta-
 ```mermaid
 flowchart TD
     Init["DOMContentLoaded: init() Scene, NaturalEnv, Track, 10 Cars & Audio"] --> Load["RaceStorage.load() Saved Preferences"]
-    Load --> Intro["Cinematic 3D Launch Intro (7s, Once Per Launch / Skip Intro)"]
+    Load --> LaunchGate["Click to Launch Gate (Hides Initial Menu; Single Click Activates Fullscreen + Audio)"]
+    LaunchGate --> Intro["Cinematic 3D Launch Intro (7s, Once Per Launch / Skip Intro)"]
     Intro --> BootLoader["Cinematic Loading Screen (LOADING F1 GRAND PRIX... 0%–100% + Asset Preload)"]
     BootLoader --> Menu["Main Menu (screen-menu)"]
     Menu --> Config["Optional Sub-Screens (Track / Car Showroom / Driver Profile / Difficulty / Settings)"]
     Config --> Menu
+    Menu --> QuitConfirm{"Quit Game Confirmed?"}
+    QuitConfirm -->|Cancel| Menu
+    QuitConfirm -->|Quit| Shutdown["Save Prefs & Records, Stop Audio/RAF/WebGL, Exit Fullscreen, Close Tab or Show Shutdown Screen (Relaunch Game)"]
+    Shutdown -->|Relaunch| Init
     Menu --> LoaderStart["Racing Loading Overlay (PREPARING YOUR RACE...)"]
     LoaderStart --> Start["Start Race: Reset Grid & 5 Red Starting Lights Countdown"]
     Start --> Loop["requestAnimationFrame Real-Time Race Loop (Delta-Time dt)"]
@@ -595,9 +605,10 @@ http://localhost:8000/index.html
 | **Gameplay Lag After Graphics Upgrade** | Rendering 127 separate meshes per car (~1,270 car draw calls), 4K fullscreen offscreen blur buffers, 141 spline minimap lookups per frame, and hidden showroom RAF loops created CPU/GPU bottlenecks. | Merged static car assemblies into shared geometries (**48 meshes/car**), pre-baked the minimap canvas, cached and dirty-checked HUD DOM writes, stopped hidden showroom RAF loops, pruned distant shadow casters, and added smooth adaptive resolution scaling. |
 | **Shared Terrain Across Three Circuits** | Procedurally displaced hills could easily clip through roads, kerbs, pit buildings, or grandstands when switching among three different circuit layouts. | Built a deterministic **2-pass Felzenszwalb Euclidean Distance Transform (`320×320` SDF)** across all three circuit splines and grandstand pads simultaneously, guaranteeing a strictly flat `y = 0` plateau around every track and structure with smooth outward hill ramps. |
 | **Spectator Rendering Performance** | Animating hundreds of multi-part 3D human characters individually every frame would overwhelm draw calls and CPU matrix updates. | Consolidated all crowd anatomy into **10 `InstancedMesh` layers** with distance-throttled animation rates (60 Hz near, 20 Hz mid, 6 Hz far) and quality-based LOD prioritizing near-track spectators. |
-| **Fullscreen Layout & Control Sync** | Entering fullscreen only on the race canvas hid menus/overlays, browsers block pre-gesture fullscreen requests, and separate listeners risked desynchronized UI states on `Escape`. | Consolidated fullscreen handling into a single authoritative controller on `document.documentElement` in `threejs-race.js` with `isFullscreenSupported()` guards, default `settings.fullscreen = true` triggered cleanly on the first positive user interaction (`pointerdown`/`touchstart`/non-`Esc` `keydown`), persistent fullscreen across intro/menus/races, Settings & Pause sync, `Esc` exit support, and multi-pass `onResize()` / showroom resizing. |
-| **Continuous Audio & Autoplay Restrictions** | Modern browsers block unprompted Web Audio on initial load, while naive `setInterval` loops drift, gap, or restart when switching screens. | Built a single-`AudioContext` Web Audio clock lookahead sequencer (`128`-step cycle) with idempotent `startMusic()`, `tryAutoplay()` + auto-removing gesture unlock, and smooth volume ducking between menus and active racing. |
-| **GitHub Pages Stale Browser Cache** | After deploying updated JS/CSS builds to GitHub Pages, browsers frequently served older cached scripts. | Added explicit cache-busting query version parameters (`?v=9`) to the stylesheet and all script tags in `index.html`. |
+| **Initial Main Menu Flash (Launch Sequence Bug)** | Having `class="screen active"` on `#screen-menu` in initial HTML caused browsers (especially over GitHub Pages CDN latency) to render the Main Menu before Three.js and the cinematic intro initialized. | Removed `.active` from `#screen-menu` in initial HTML and mounted `#launch-gate` (`class="launch-gate active"`) on first paint so the strict launch order **Click to Launch → 3D Intro → Loading Screen (`0%–100%`) → Main Menu** executes cleanly without any premature menu flash. |
+| **Fullscreen Layout & Launch Restrictions** | Entering fullscreen only on the race canvas hid menus/overlays, and all modern browsers block automatic `requestFullscreen()` on page load without a synchronous user click/keydown gesture. | Consolidated fullscreen handling into a single authoritative controller on `document.documentElement` (`threejs-race.js`) with default `settings.fullscreen = true`, a cinematic **"Click to Launch"** gate (`#launch-gate`) that activates Fullscreen, Web Audio, and the 3D Intro in one click, persistent fullscreen across intro/loading/menus/gameplay, real-time Settings & Pause sync, `Esc` exit support, graceful fallback when restricted, and multi-pass `onResize()` / showroom resizing. |
+| **Continuous Audio & Autoplay Restrictions** | Modern browsers block unprompted Web Audio on initial load, while naive `setInterval` loops drift, gap, or restart when switching screens. | Built a single-`AudioContext` Web Audio clock lookahead sequencer (`128`-step cycle) with idempotent `startMusic()`, single-click unlock via `#launch-gate` + auto-removing gesture fallback, and smooth volume ducking between menus and active racing. |
+| **GitHub Pages Stale Browser Cache** | After deploying updated JS/CSS builds to GitHub Pages, browsers frequently served older cached scripts. | Added explicit cache-busting query version parameters (`css/style.css?v=12`, scripts `?v=11`) to the stylesheet and all script tags in `index.html`. |
 
 ---
 

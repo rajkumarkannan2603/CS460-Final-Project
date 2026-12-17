@@ -5,14 +5,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>F1 Grand Prix — 3D Racing Game</title>
-  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/style.css?v=12">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js?v=2"></script>
 </head>
 
 <body>
 
-  <!-- ============ FULL-SCREEN MAIN MENU ============ -->
-  <section class="screen active" id="screen-menu" aria-label="Main Menu">
+  <!-- ============ FULL-SCREEN MAIN MENU (Hidden until Intro + Loading finish) ============ -->
+  <section class="screen" id="screen-menu" aria-label="Main Menu">
     <div class="menu-backdrop"></div>
     <div class="menu-overlay">
       <header class="menu-top">
@@ -57,6 +57,13 @@
                 <span class="m-sub">Lights out &amp; launch onto the grid</span>
               </span>
               <span class="start-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="menu-quit-btn" id="btn-menu-quit" type="button">
+              <span class="quit-icon" aria-hidden="true">⏻</span>
+              <span class="quit-copy">
+                <span class="m-title">Quit Game</span>
+                <span class="m-sub">Save &amp; exit</span>
+              </span>
             </button>
           </div>
         </div>
@@ -483,6 +490,23 @@
     </div>
   </section>
 
+  <!-- Cinematic "Click to Launch" Gate (Initial Render — Activates Fullscreen, Audio & 3D Intro) -->
+  <div class="launch-gate active" id="launch-gate" role="dialog" aria-label="Launch F1 Grand Prix" aria-hidden="false">
+    <div class="launch-gate-grid" aria-hidden="true"></div>
+    <div class="launch-gate-glow" aria-hidden="true"></div>
+    <div class="launch-gate-card">
+      <div class="launch-gate-bars" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="launch-gate-kicker">CHAMPIONSHIP SEASON · 3D RACING</div>
+      <h1 class="launch-gate-title"><span>F1</span> GRAND PRIX</h1>
+      <button class="launch-gate-btn" id="btn-click-launch" type="button">
+        <span class="lg-icon" aria-hidden="true">⛶</span>
+        <span class="lg-text">CLICK TO LAUNCH</span>
+        <span class="lg-arrow" aria-hidden="true">→</span>
+      </button>
+      <span class="launch-gate-hint">Click anywhere or press <kbd>Enter</kbd> / <kbd>Space</kbd></span>
+    </div>
+  </div>
+
   <!-- Cinematic Launch Introduction Overlay (Plays Once Per Game Launch) -->
   <div class="cinematic-intro" id="screen-intro" role="dialog" aria-label="F1 Grand Prix Cinematic Introduction" aria-hidden="true">
     <div class="intro-curtain" aria-hidden="true"></div>
@@ -594,11 +618,38 @@
     </div>
   </div>
 
-  <script src="js/race-storage.js?v=9"></script>
-  <script src="js/race-audio.js?v=9"></script>
-  <script src="js/natural-environment.js?v=9"></script>
-  <script src="js/threejs-race.js?v=9"></script>
-  <script src="js/menu-ui.js?v=9"></script>
+  <!-- Quit Game Confirmation Popup -->
+  <div class="quit-modal" id="quit-modal" role="dialog" aria-modal="true" aria-labelledby="quit-modal-title" aria-hidden="true">
+    <div class="quit-modal-card">
+      <div class="brand-tag">EXIT SESSION</div>
+      <h2 id="quit-modal-title">Quit Game</h2>
+      <p class="quit-modal-msg">Are you sure you want to quit the game?</p>
+      <div class="quit-modal-actions">
+        <button class="action primary" id="btn-quit-confirm" type="button">Quit</button>
+        <button class="action ghost" id="btn-quit-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Smooth Shutdown Fallback Screen (Shown if browser blocks window.close()) -->
+  <div class="shutdown-screen" id="shutdown-screen" role="dialog" aria-label="Game Shutdown" aria-hidden="true">
+    <div class="shutdown-card">
+      <div class="shutdown-bars" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="shutdown-kicker">SESSION ENDED · ENGINE OFF</div>
+      <h1 class="shutdown-title">Thanks for playing <span>F1 Grand Prix!</span></h1>
+      <p class="shutdown-sub">Your driver profile, settings, and race records have been saved safely. You can close this tab or jump back onto the grid anytime.</p>
+      <button class="shutdown-relaunch-btn" id="btn-relaunch-game" type="button">
+        <span aria-hidden="true">↻</span>
+        <span>Relaunch Game</span>
+      </button>
+    </div>
+  </div>
+
+  <script src="js/race-storage.js?v=11"></script>
+  <script src="js/race-audio.js?v=11"></script>
+  <script src="js/natural-environment.js?v=11"></script>
+  <script src="js/threejs-race.js?v=11"></script>
+  <script src="js/menu-ui.js?v=11"></script>
 </body>
 
 </html>

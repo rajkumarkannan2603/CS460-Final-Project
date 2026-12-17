@@ -4291,6 +4291,16 @@
       var msg = $('race-message');
       if (msg) { msg.textContent = text; msg.classList.add('show'); }
       triggerConfetti(car.group.position);
+      if (window.RaceStorage && window.RaceStorage.recordRaceResult) {
+        var finPos = raceOrder().indexOf(car) + 1;
+        window.RaceStorage.recordRaceResult({
+          trackId: state.trackId,
+          laps: state.totalLaps,
+          position: finPos,
+          finishTime: car.finishTime,
+          difficulty: state.difficulty
+        });
+      }
       if (window.RaceAudio) {
         if (window.RaceAudio.setMusicContext) window.RaceAudio.setMusicContext('results');
         window.RaceAudio.playCelebration();
@@ -4775,9 +4785,37 @@
     }
   }
 
-  // ---------- Main Loop ----------
+  // ---------- Main Loop & Clean Shutdown ----------
+  var mainRafId = 0;
+
+  function shutdownEngine() {
+    state.shutdown = true;
+    state.introActive = false;
+    state.inRaceView = false;
+    state.started = false;
+    state.paused = false;
+    state.countingDown = false;
+    clearCountdown();
+    if (resultsTimer) {
+      clearTimeout(resultsTimer);
+      resultsTimer = 0;
+    }
+    if (mainRafId) {
+      cancelAnimationFrame(mainRafId);
+      mainRafId = 0;
+    }
+    if (hudEls && hudEls.speedLines) {
+      hudEls.speedLines.style.opacity = '0';
+      lastHud.lineAlpha = '0';
+    }
+  }
+
   function animate() {
-    requestAnimationFrame(animate);
+    if (state.shutdown) {
+      mainRafId = 0;
+      return;
+    }
+    mainRafId = requestAnimationFrame(animate);
     var dt = Math.min(clock.getDelta(), 0.05);
     if (state.introActive) {
       renderCinematicIntro(dt);
@@ -5317,6 +5355,7 @@
       start: startRace,
       startIntro: startIntro,
       stopIntro: stopIntro,
+      shutdown: shutdownEngine,
       selectTrack: selectTrack,
       setDifficulty: setDifficulty,
       setPlayerColor: setPlayerColor,
