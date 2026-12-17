@@ -258,6 +258,13 @@
   var _desiredPos = new THREE.Vector3();
   var _desiredLook = new THREE.Vector3();
   var _minimapPt = new THREE.Vector3();
+  var _cockpitEye = new THREE.Vector3();
+  var _cockpitLook = new THREE.Vector3();
+  var cockpitRig = null;
+  var cockpitVibPhase = 0;
+  var cockpitLastDashTick = -1;
+  var cockpitLastDashKey = '';
+  var cockpitHudActive = false;
 
   // Particle pools
   var smokePool = [];
@@ -1896,8 +1903,6 @@
       placeGeo(new THREE.CylinderGeometry(0.036, 0.046, 0.36, 10), 0, 0.94, -1.68, Math.PI / 2, 0, 0),
       placeGeo(beamWingGeo, 0, 0.50, -1.66, 0.16, 0, 0),
       placeGeo(rearMainGeo, 0, 0.85, -1.66),
-      haloGeo.clone(),
-      haloPillarGeo.clone(),
       placeGeo(new THREE.BoxGeometry(0.028, 0.14, 0.30), -0.12, 0.21, 2.50),
       placeGeo(new THREE.BoxGeometry(0.028, 0.14, 0.30), 0.12, 0.21, 2.50),
       placeGeo(new THREE.BoxGeometry(0.075, 0.018, 0.28), -1.11, 0.27, 2.36, -0.22, 0, 0),
@@ -2006,9 +2011,12 @@
     var steerScreenGeo = mark(placeGeo(new THREE.PlaneGeometry(0.12, 0.055), 0, 0.012, -0.018, 0, Math.PI, 0));
     var steerLedGeo = mark(placeGeo(new THREE.BoxGeometry(0.14, 0.016, 0.036), 0, 0.052, 0));
 
+    var carHaloGeo = mark(mergeCarGeos([haloGeo.clone(), haloPillarGeo.clone()]));
+
     sharedCarGeos = {
       chassisGeo: chassisGeo,
       carCarbonStaticGeo: carCarbonStaticGeo,
+      carHaloGeo: carHaloGeo,
       carDarkCarbonGeo: carDarkCarbonGeo,
       carSecondaryStaticGeo: carSecondaryStaticGeo,
       carFrontAccentGeo: carFrontAccentGeo,
@@ -2147,6 +2155,10 @@
     carbonStatic.castShadow = true; carbonStatic.receiveShadow = true;
     g.add(carbonStatic);
 
+    var exteriorHalo = new THREE.Mesh(geos.carHaloGeo, carbon);
+    exteriorHalo.castShadow = true; exteriorHalo.receiveShadow = true;
+    g.add(exteriorHalo);
+
     var darkCarbonStatic = new THREE.Mesh(geos.carDarkCarbonGeo, darkCarbon);
     g.add(darkCarbonStatic);
 
@@ -2280,8 +2292,710 @@
       exhaustGlowMat: exhaustGlowMat,
       drsFlapPivot: drsFlapPivot,
       steerWheelPivot: steerWheelPivot,
+      helmet: helmet,
+      visor: visor,
+      exteriorHalo: exteriorHalo,
       contactShadow: contactShadow
     };
+  }
+
+  // ---------- Redesigned Sculpted First-Person F1 Cockpit Rig (Mounted on Player Car) ----------
+  var _armWristLocal = new THREE.Vector3();
+  var _armShoulderLocal = new THREE.Vector3();
+  var _armMid = new THREE.Vector3();
+  var _armDir = new THREE.Vector3();
+  var _armUp = new THREE.Vector3(0, 1, 0);
+
+  function buildCockpitRig() {
+    if (cockpitRig) return cockpitRig;
+    var root = new THREE.Group();
+    root.visible = false;
+
+    var cf = getCarbonFiberTextures();
+    var carbonGloss = new THREE.MeshPhysicalMaterial({
+      map: cf.map, bumpMap: cf.bumpMap, bumpScale: 0.014,
+      color: 0xcfd6e2, metalness: 0.38, roughness: 0.26,
+      clearcoat: 0.80, clearcoatRoughness: 0.14
+    });
+    var carbonMatte = new THREE.MeshStandardMaterial({
+      map: cf.map, bumpMap: cf.bumpMap, bumpScale: 0.016,
+      color: 0x767f8c, metalness: 0.32, roughness: 0.56
+    });
+    var alcantaraMat = new THREE.MeshStandardMaterial({
+      color: 0x15181f, roughness: 0.96, metalness: 0.02
+    });
+    var gloveNomexMat = new THREE.MeshStandardMaterial({
+      color: 0x1b2029, roughness: 0.88, metalness: 0.06
+    });
+    var glovePalmMat = new THREE.MeshStandardMaterial({
+      color: 0x0f1218, roughness: 0.94, metalness: 0.04
+    });
+    var metalMat = new THREE.MeshStandardMaterial({
+      color: 0xd1dbe6, metalness: 0.90, roughness: 0.20
+    });
+    var darkMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x222832, metalness: 0.80, roughness: 0.28
+    });
+    var accentMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe10600, metalness: 0.44, roughness: 0.18, clearcoat: 0.96
+    });
+    var mirrorGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x9ec0de, metalness: 0.96, roughness: 0.05, clearcoat: 1.0
+    });
+
+    // 1. Curved Sculpted Carbon-Fiber Monocoque Tub, Alcantara Bolsters & Scuttle Cowling (Zero Floating Parts)
+    var coamingCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.335, 0.71, 0.02),
+      new THREE.Vector3(-0.330, 0.745, 0.36),
+      new THREE.Vector3(-0.275, 0.735, 0.68),
+      new THREE.Vector3(-0.165, 0.715, 0.88),
+      new THREE.Vector3( 0.000, 0.705, 0.95),
+      new THREE.Vector3( 0.165, 0.715, 0.88),
+      new THREE.Vector3( 0.275, 0.735, 0.68),
+      new THREE.Vector3( 0.330, 0.745, 0.36),
+      new THREE.Vector3( 0.335, 0.71, 0.02)
+    ]);
+    var coamingGeo = new THREE.TubeGeometry(coamingCurve, 44, 0.042, 12, false);
+    var coamingMesh = new THREE.Mesh(coamingGeo, carbonGloss);
+    coamingMesh.receiveShadow = true;
+    root.add(coamingMesh);
+
+    // Flush team-color pinstripe hugging the top-outer crest of the carbon monocoque rim
+    var trimCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.352, 0.746, 0.04),
+      new THREE.Vector3(-0.346, 0.781, 0.36),
+      new THREE.Vector3(-0.290, 0.771, 0.68),
+      new THREE.Vector3(-0.174, 0.751, 0.88),
+      new THREE.Vector3( 0.000, 0.741, 0.95),
+      new THREE.Vector3( 0.174, 0.751, 0.88),
+      new THREE.Vector3( 0.290, 0.771, 0.68),
+      new THREE.Vector3( 0.346, 0.781, 0.36),
+      new THREE.Vector3( 0.352, 0.746, 0.04)
+    ]);
+    root.add(new THREE.Mesh(new THREE.TubeGeometry(trimCurve, 40, 0.007, 8, false), accentMat));
+
+    // Contoured inner Alcantara cockpit padding bolsters (left & right, flush inside carbon tub)
+    [-1, 1].forEach(function (side) {
+      var padCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.292, 0.71, 0.04),
+        new THREE.Vector3(side * 0.288, 0.74, 0.34),
+        new THREE.Vector3(side * 0.244, 0.72, 0.62)
+      ]);
+      root.add(new THREE.Mesh(new THREE.TubeGeometry(padCurve, 18, 0.032, 10, false), alcantaraMat));
+    });
+
+    // Smooth curved carbon dash scuttle & footwell shroud (blends flush into nose bulkhead)
+    var scuttleGeo = new THREE.CylinderGeometry(0.22, 0.30, 0.36, 18, 1, false, -Math.PI * 0.45, Math.PI * 0.90);
+    scuttleGeo.rotateX(Math.PI / 2 + 0.10);
+    var scuttleMesh = new THREE.Mesh(scuttleGeo, carbonMatte);
+    scuttleMesh.position.set(0, 0.51, 0.82);
+    scuttleMesh.receiveShadow = true;
+    root.add(scuttleMesh);
+
+    // Lower inner carbon cockpit floor/bulkhead depth shroud
+    var footwellGeo = new THREE.CylinderGeometry(0.27, 0.29, 0.62, 16, 1, true, Math.PI * 0.15, Math.PI * 0.70);
+    footwellGeo.rotateX(Math.PI / 2);
+    footwellGeo.rotateZ(Math.PI);
+    var footwellMesh = new THREE.Mesh(footwellGeo, alcantaraMat);
+    footwellMesh.position.set(0, 0.64, 0.44);
+    root.add(footwellMesh);
+
+    // Steering column shaft & anodized quick-release collar integrated into scuttle
+    var column = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.19, 12), darkMetalMat);
+    column.rotation.x = Math.PI / 2 - 0.26;
+    column.position.set(0, 0.714, 0.762);
+    root.add(column);
+
+    var qrCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.018, 14), accentMat);
+    qrCollar.rotation.x = Math.PI / 2 - 0.26;
+    qrCollar.position.set(0, 0.732, 0.712);
+    root.add(qrCollar);
+
+    // 2. Properly Shaped Curved 3D F1 Halo Safety Structure (Seamlessly Joined Arch + Slim V-Pylon)
+    var haloArchCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.340, 0.74, 0.02),
+      new THREE.Vector3(-0.320, 0.96, 0.22),
+      new THREE.Vector3(-0.245, 1.11, 0.46),
+      new THREE.Vector3(-0.115, 1.16, 0.62),
+      new THREE.Vector3( 0.000, 1.17, 0.665),
+      new THREE.Vector3( 0.115, 1.16, 0.62),
+      new THREE.Vector3( 0.245, 1.11, 0.46),
+      new THREE.Vector3( 0.320, 0.96, 0.22),
+      new THREE.Vector3( 0.340, 0.74, 0.02)
+    ]);
+    var haloArchMesh = new THREE.Mesh(new THREE.TubeGeometry(haloArchCurve, 48, 0.022, 12, false), carbonGloss);
+    haloArchMesh.castShadow = true;
+    root.add(haloArchMesh);
+
+    // Slim center V-pylon anchored directly into the Halo crown (0, 1.17, 0.665) and nose scuttle (0, 0.70, 0.95)
+    var haloPylonCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 1.170, 0.665),
+      new THREE.Vector3(0, 1.035, 0.775),
+      new THREE.Vector3(0, 0.865, 0.875),
+      new THREE.Vector3(0, 0.695, 0.955)
+    ]);
+    var haloPylonMesh = new THREE.Mesh(new THREE.TubeGeometry(haloPylonCurve, 20, 0.0125, 10, false), carbonGloss);
+    haloPylonMesh.castShadow = true;
+    root.add(haloPylonMesh);
+
+    // Smooth fused collar fairing where center pylon meets Halo crown
+    var haloCrownJoint = new THREE.Mesh(new THREE.SphereGeometry(0.025, 12, 10), carbonGloss);
+    haloCrownJoint.position.set(0, 1.168, 0.668);
+    haloCrownJoint.scale.set(1.15, 0.85, 1.3);
+    root.add(haloCrownJoint);
+
+    // Flush team-color pinstripe hugging the Halo arch
+    var haloTrimCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.345, 0.760, 0.02),
+      new THREE.Vector3(-0.326, 0.980, 0.22),
+      new THREE.Vector3(-0.250, 1.130, 0.46),
+      new THREE.Vector3( 0.000, 1.190, 0.665),
+      new THREE.Vector3( 0.250, 1.130, 0.46),
+      new THREE.Vector3( 0.326, 0.980, 0.22),
+      new THREE.Vector3( 0.345, 0.760, 0.02)
+    ]);
+    root.add(new THREE.Mesh(new THREE.TubeGeometry(haloTrimCurve, 36, 0.0045, 6, false), accentMat));
+
+    // 3. Sculpted Aerodynamic Teardrop F1 Side-View Racing Mirrors (Cleanly Attached to Monocoque Tub)
+    [-1, 1].forEach(function (side) {
+      // Swept curved carbon swan-neck mirror stay anchored directly inside monocoque coaming
+      var stayCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.270, 0.735, 0.69),
+        new THREE.Vector3(side * 0.365, 0.768, 0.77),
+        new THREE.Vector3(side * 0.445, 0.810, 0.84)
+      ]);
+      root.add(new THREE.Mesh(new THREE.TubeGeometry(stayCurve, 14, 0.0095, 8, false), carbonMatte));
+
+      // Upper aero vortex winglet bridge over mirror housing
+      var wingCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.395, 0.834, 0.845),
+        new THREE.Vector3(side * 0.460, 0.850, 0.855),
+        new THREE.Vector3(side * 0.525, 0.832, 0.845)
+      ]);
+      root.add(new THREE.Mesh(new THREE.TubeGeometry(wingCurve, 12, 0.0048, 6, false), carbonGloss));
+
+      // Smooth teardrop airfoil mirror housing (sculpted oval dome, zero blocky edges)
+      var mirrorGrp = new THREE.Group();
+      mirrorGrp.position.set(side * 0.460, 0.818, 0.852);
+      mirrorGrp.rotation.y = side * -0.22;
+      root.add(mirrorGrp);
+
+      var shellGeo = new THREE.SphereGeometry(0.052, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
+      shellGeo.rotateX(Math.PI / 2);
+      shellGeo.scale(1.24, 0.46, 1.18);
+      var shellMesh = new THREE.Mesh(shellGeo, carbonGloss);
+      shellMesh.castShadow = true;
+      mirrorGrp.add(shellMesh);
+
+      var rimGeo = new THREE.TorusGeometry(0.050, 0.0042, 8, 22);
+      rimGeo.scale(1.22, 0.46, 1.0);
+      var rimMesh = new THREE.Mesh(rimGeo, darkMetalMat);
+      rimMesh.position.set(0, 0, -0.005);
+      mirrorGrp.add(rimMesh);
+
+      var glassGeo = new THREE.CircleGeometry(0.047, 20);
+      glassGeo.scale(1.20, 0.44, 1.0);
+      var glassMesh = new THREE.Mesh(glassGeo, mirrorGlassMat);
+      glassMesh.position.set(0, 0, -0.006);
+      glassMesh.rotation.y = Math.PI;
+      mirrorGrp.add(glassMesh);
+    });
+
+    // 4. Realistically Proportioned Compact 3D Formula Steering Wheel (Lower Center)
+    var wheelMount = new THREE.Group();
+    wheelMount.position.set(0, 0.748, 0.680);
+    wheelMount.rotation.x = 0.27; // natural angle facing seated driver's eyes
+    wheelMount.scale.set(0.76, 0.76, 0.76);
+    root.add(wheelMount);
+
+    var wheelPivot = new THREE.Group();
+    wheelMount.add(wheelPivot);
+
+    // Sculpted F1 butterfly carbon faceplate with realistic cutout ergonomics
+    var swShape = new THREE.Shape();
+    swShape.moveTo(-0.118,  0.086);
+    swShape.lineTo( 0.118,  0.086);
+    swShape.quadraticCurveTo( 0.156,  0.082,  0.160,  0.044);
+    swShape.lineTo( 0.150, -0.054);
+    swShape.quadraticCurveTo( 0.144, -0.090,  0.102, -0.092);
+    swShape.lineTo( 0.066, -0.076);
+    swShape.lineTo(-0.066, -0.076);
+    swShape.lineTo(-0.102, -0.092);
+    swShape.quadraticCurveTo(-0.144, -0.090, -0.150, -0.054);
+    swShape.lineTo(-0.160,  0.044);
+    swShape.quadraticCurveTo(-0.156,  0.082, -0.118,  0.086);
+
+    var plateGeo = new THREE.ExtrudeGeometry(swShape, {
+      depth: 0.020,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 2
+    });
+    plateGeo.translate(0, 0, -0.010);
+    var wheelPlate = new THREE.Mesh(plateGeo, carbonGloss);
+    wheelPlate.castShadow = true;
+    wheelPivot.add(wheelPlate);
+
+    // Contoured Ergonomic Left & Right Alcantara Grips + Anodized Trim Rings + Thumb Encoders
+    [-1, 1].forEach(function (side) {
+      var grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.136, 12), alcantaraMat);
+      grip.position.set(side * 0.152, -0.006, -0.004);
+      grip.rotation.z = side * 0.06;
+      wheelPivot.add(grip);
+
+      var ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.0028, 6, 14), accentMat);
+      ringTop.rotation.x = Math.PI / 2;
+      ringTop.position.set(side * 0.155, 0.050, -0.004);
+      wheelPivot.add(ringTop);
+
+      var ringBot = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0028, 6, 14), accentMat);
+      ringBot.rotation.x = Math.PI / 2;
+      ringBot.position.set(side * 0.148, -0.064, -0.004);
+      wheelPivot.add(ringBot);
+
+      var enc = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.018, 10), metalMat);
+      enc.rotation.z = Math.PI / 2;
+      enc.position.set(side * 0.118, 0.058, -0.014);
+      wheelPivot.add(enc);
+    });
+
+    // Sleek curved carbon brow shading the 15 physical LED gear-shift lights
+    var browCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.092, 0.084, -0.016),
+      new THREE.Vector3( 0.000, 0.091, -0.018),
+      new THREE.Vector3( 0.092, 0.084, -0.016)
+    ]);
+    var browGeo = new THREE.TubeGeometry(browCurve, 16, 0.0065, 8, false);
+    browGeo.scale(1.0, 0.75, 1.8);
+    wheelPivot.add(new THREE.Mesh(browGeo, carbonMatte));
+
+    var shiftLeds = [];
+    var ledGeo = new THREE.SphereGeometry(0.0038, 8, 6);
+    for (var li = 0; li < 15; li++) {
+      var lx = 0.072 - (li / 14) * 0.144;
+      var baseHex = li < 5 ? 0x22c55e : (li < 10 ? 0xef4444 : 0x38bdf8);
+      var lMat = new THREE.MeshBasicMaterial({ color: 0x1b2029 });
+      var lMesh = new THREE.Mesh(ledGeo, lMat);
+      lMesh.position.set(lx, 0.077, -0.0155);
+      lMesh.userData.onColor = baseHex;
+      wheelPivot.add(lMesh);
+      shiftLeds.push(lMesh);
+    }
+
+    // Recessed OLED Digital Dashboard Frame & Live CanvasTexture Screen
+    var screenBezel = new THREE.Mesh(new THREE.BoxGeometry(0.176, 0.102, 0.007), darkMetalMat);
+    screenBezel.position.set(0, 0.016, -0.013);
+    wheelPivot.add(screenBezel);
+
+    var dashCanvas = document.createElement('canvas');
+    dashCanvas.width = 512;
+    dashCanvas.height = 288;
+    var dashCtx = dashCanvas.getContext('2d');
+    var dashTex = new THREE.CanvasTexture(dashCanvas);
+    dashTex.colorSpace = THREE.SRGBColorSpace;
+    dashTex.minFilter = THREE.LinearFilter;
+    dashTex.magFilter = THREE.LinearFilter;
+    var dashMat = new THREE.MeshBasicMaterial({ map: dashTex });
+    var dashScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.168, 0.095), dashMat);
+    dashScreen.position.set(0, 0.016, -0.0175);
+    dashScreen.rotation.y = Math.PI;
+    wheelPivot.add(dashScreen);
+
+    // 8 Color-Coded Tactile Push Buttons with Metallic Bezels (4 Left, 4 Right)
+    var btnBezelGeo = new THREE.CylinderGeometry(0.0088, 0.0094, 0.005, 12);
+    var btnCapGeo = new THREE.CylinderGeometry(0.0064, 0.0070, 0.0065, 12);
+    var buttonSpecs = [
+      { x:  0.104, y:  0.044, col: 0xef4444 },
+      { x:  0.110, y:  0.018, col: 0xfacc15 },
+      { x:  0.108, y: -0.008, col: 0x3b82f6 },
+      { x:  0.102, y: -0.036, col: 0x22c55e },
+      { x: -0.104, y:  0.044, col: 0xf97316 },
+      { x: -0.110, y:  0.018, col: 0x06b6d4 },
+      { x: -0.108, y: -0.008, col: 0xf8fafc },
+      { x: -0.102, y: -0.036, col: 0xa855f7 }
+    ];
+    for (var bi = 0; bi < buttonSpecs.length; bi++) {
+      var bs = buttonSpecs[bi];
+      var bz = new THREE.Mesh(btnBezelGeo, metalMat);
+      bz.rotation.x = Math.PI / 2;
+      bz.position.set(bs.x, bs.y, -0.0145);
+      wheelPivot.add(bz);
+
+      var bCap = new THREE.Mesh(btnCapGeo, new THREE.MeshStandardMaterial({
+        color: bs.col, emissive: bs.col, emissiveIntensity: 0.28, roughness: 0.25, metalness: 0.25
+      }));
+      bCap.rotation.x = Math.PI / 2;
+      bCap.position.set(bs.x, bs.y, -0.0175);
+      wheelPivot.add(bCap);
+    }
+
+    // 3 Knurled Multi-Position Rotary Dial Switches Across Lower Faceplate
+    var dialBaseGeo = new THREE.CylinderGeometry(0.013, 0.014, 0.007, 16);
+    var dialKnobGeo = new THREE.CylinderGeometry(0.009, 0.0105, 0.009, 12);
+    var dialTickGeo = new THREE.BoxGeometry(0.0026, 0.0075, 0.0035);
+    var dialSpecs = [
+      { x:  0.055, col: 0xef4444, ang: -0.45 },
+      { x:  0.000, col: 0x38bdf8, ang:  0.15 },
+      { x: -0.055, col: 0xfacc15, ang:  0.55 }
+    ];
+    for (var di = 0; di < dialSpecs.length; di++) {
+      var ds = dialSpecs[di];
+      var dBase = new THREE.Mesh(dialBaseGeo, metalMat);
+      dBase.rotation.x = Math.PI / 2;
+      dBase.position.set(ds.x, -0.054, -0.0145);
+      wheelPivot.add(dBase);
+
+      var dKnob = new THREE.Mesh(dialKnobGeo, darkMetalMat);
+      dKnob.rotation.x = Math.PI / 2;
+      dKnob.position.set(ds.x, -0.054, -0.0185);
+      wheelPivot.add(dKnob);
+
+      var dTick = new THREE.Mesh(dialTickGeo, new THREE.MeshBasicMaterial({ color: ds.col }));
+      dTick.position.set(ds.x, -0.054, -0.023);
+      dTick.rotation.z = ds.ang;
+      wheelPivot.add(dTick);
+    }
+
+    // 5. Animated Carbon-Fiber Paddle Shifters Behind Wheel (Right = UP +, Left = DOWN -)
+    var paddleArmGeo = new THREE.BoxGeometry(0.112, 0.020, 0.005);
+    var paddleTipGeo = new THREE.BoxGeometry(0.028, 0.042, 0.006);
+
+    var paddleUpPivot = new THREE.Group();
+    paddleUpPivot.position.set(-0.048, 0.020, 0.017);
+    wheelPivot.add(paddleUpPivot);
+    var pUpArm = new THREE.Mesh(paddleArmGeo, carbonMatte);
+    pUpArm.position.set(-0.056, 0, 0);
+    paddleUpPivot.add(pUpArm);
+    var pUpTip = new THREE.Mesh(paddleTipGeo, carbonGloss);
+    pUpTip.position.set(-0.118, 0.004, -0.004);
+    paddleUpPivot.add(pUpTip);
+
+    var paddleDownPivot = new THREE.Group();
+    paddleDownPivot.position.set(0.048, 0.020, 0.017);
+    wheelPivot.add(paddleDownPivot);
+    var pDnArm = new THREE.Mesh(paddleArmGeo, carbonMatte);
+    pDnArm.position.set(0.056, 0, 0);
+    paddleDownPivot.add(pDnArm);
+    var pDnTip = new THREE.Mesh(paddleTipGeo, carbonGloss);
+    pDnTip.position.set(0.118, 0.004, -0.004);
+    paddleDownPivot.add(pDnTip);
+
+    // 6. Realistic Sculpted 3D Racing Gloves Holding the Wheel + Shoulder-Articulated Forearms
+    var wristAnchors = [];
+    var fingerShiftPivots = [];
+    var forearmMeshes = [];
+
+    // Build Left (+1) and Right (-1) sculpted Formula racing gloves attached directly to wheelPivot
+    [1, -1].forEach(function (side) {
+      var gloveGrp = new THREE.Group();
+      gloveGrp.position.set(side * 0.160, -0.008, -0.016);
+      gloveGrp.rotation.z = side * 0.08;
+      wheelPivot.add(gloveGrp);
+
+      // Contoured Nomex back-of-hand shell
+      var handBackGeo = new THREE.SphereGeometry(0.036, 14, 10);
+      handBackGeo.scale(0.86, 1.28, 0.88);
+      var handBack = new THREE.Mesh(handBackGeo, gloveNomexMat);
+      handBack.position.set(side * 0.012, -0.006, -0.008);
+      handBack.castShadow = true;
+      gloveGrp.add(handBack);
+
+      // Team-color knuckle / back-of-hand racing stripe overlay
+      var knuckleGeo = new THREE.SphereGeometry(0.024, 12, 8);
+      knuckleGeo.scale(0.85, 1.05, 0.55);
+      var knuckle = new THREE.Mesh(knuckleGeo, accentMat);
+      knuckle.position.set(side * 0.018, 0.008, -0.024);
+      gloveGrp.add(knuckle);
+
+      // Sculpted Thumb curving naturally inward onto upper Alcantara grip bolster
+      var thumbCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.006, 0.012, -0.016),
+        new THREE.Vector3(side * -0.012, 0.030, -0.014),
+        new THREE.Vector3(side * -0.030, 0.034, -0.006)
+      ]);
+      var thumbMesh = new THREE.Mesh(new THREE.TubeGeometry(thumbCurve, 10, 0.0115, 8, false), gloveNomexMat);
+      gloveGrp.add(thumbMesh);
+
+      var thumbTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), glovePalmMat);
+      thumbTip.position.set(side * -0.030, 0.034, -0.006);
+      gloveGrp.add(thumbTip);
+
+      // 3 Wrapped gripping fingers curling snugly around the Alcantara handle
+      for (var fi = 0; fi < 3; fi++) {
+        var fy = 0.010 - fi * 0.020;
+        var fCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.010, fy, -0.012),
+          new THREE.Vector3(side * 0.004, fy, 0.016),
+          new THREE.Vector3(side * -0.018, fy - 0.002, 0.018)
+        ]);
+        var fMesh = new THREE.Mesh(new THREE.TubeGeometry(fCurve, 8, 0.0092, 7, false), glovePalmMat);
+        gloveGrp.add(fMesh);
+      }
+
+      // Dedicated Paddle-Shifter Index Finger (flexes back toward paddle on upshift/downshift)
+      var shiftFingerPivot = new THREE.Group();
+      shiftFingerPivot.position.set(side * 0.004, 0.026, 0.002);
+      gloveGrp.add(shiftFingerPivot);
+      var sfCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(side * -0.006, 0.002, 0.024),
+        new THREE.Vector3(side * -0.026, 0.002, 0.030)
+      ]);
+      shiftFingerPivot.add(new THREE.Mesh(new THREE.TubeGeometry(sfCurve, 8, 0.0088, 7, false), glovePalmMat));
+      fingerShiftPivots.push(shiftFingerPivot);
+
+      // Elasticated racing glove wrist cuff (with team accent band)
+      var cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.030, 0.056, 12), gloveNomexMat);
+      cuff.rotation.x = Math.PI / 2 - 0.25;
+      cuff.position.set(side * 0.020, -0.024, -0.044);
+      gloveGrp.add(cuff);
+
+      var cuffStripe = new THREE.Mesh(new THREE.TorusGeometry(0.0285, 0.0032, 6, 14), accentMat);
+      cuffStripe.rotation.x = -0.25;
+      cuffStripe.position.set(side * 0.020, -0.020, -0.030);
+      gloveGrp.add(cuffStripe);
+
+      // Anchor point at back of wrist for dynamic shoulder-connected forearm sleeve
+      var wristAnchor = new THREE.Object3D();
+      wristAnchor.position.set(side * 0.022, -0.032, -0.062);
+      gloveGrp.add(wristAnchor);
+      wristAnchors.push({ obj: wristAnchor, side: side });
+
+      // Racing-suit forearm sleeve connecting wrist smoothly to driver's seated shoulder
+      var armGeo = new THREE.CylinderGeometry(0.025, 0.036, 1.0, 12);
+      var armMesh = new THREE.Mesh(armGeo, gloveNomexMat);
+      armMesh.castShadow = true;
+      root.add(armMesh);
+      forearmMeshes.push({
+        mesh: armMesh,
+        side: side,
+        shoulder: new THREE.Vector3(side * 0.245, 0.565, 0.16)
+      });
+    });
+
+    cockpitRig = {
+      group: root,
+      wheelMount: wheelMount,
+      wheelPivot: wheelPivot,
+      paddleUpPivot: paddleUpPivot,
+      paddleDownPivot: paddleDownPivot,
+      fingerShiftPivots: fingerShiftPivots, // [0] = Left/Down, [1] = Right/Up
+      wristAnchors: wristAnchors,
+      forearmMeshes: forearmMeshes,
+      shiftLeds: shiftLeds,
+      accentMat: accentMat,
+      dashCanvas: dashCanvas,
+      dashCtx: dashCtx,
+      dashTex: dashTex
+    };
+    return cockpitRig;
+  }
+
+  function attachCockpitRig(car) {
+    if (!car || !car.group) return;
+    var rig = buildCockpitRig();
+    if (rig.group.parent && rig.group.parent !== car.group) {
+      rig.group.parent.remove(rig.group);
+    }
+    if (rig.group.parent !== car.group) {
+      car.group.add(rig.group);
+    }
+    if (rig.accentMat && car.driver) {
+      rig.accentMat.color.setHex(car.driver.color !== undefined ? car.driver.color : 0xe10600);
+    }
+  }
+
+  function syncCockpitVisibility() {
+    var active = !!(state.cameraMode === 'cockpit' && state.inRaceView && !state.countingDown && !state.introActive);
+    if (cockpitRig) cockpitRig.group.visible = active;
+    if (player) {
+      if (player.helmet) player.helmet.visible = !active;
+      if (player.visor) player.visor.visible = !active;
+      if (player.steerWheelPivot) player.steerWheelPivot.visible = !active;
+      if (player.exteriorHalo) player.exteriorHalo.visible = !active;
+    }
+    if (cockpitHudActive !== active) {
+      cockpitHudActive = active;
+      var sr = $('screen-race');
+      if (sr) sr.classList.toggle('cockpit-mode', active);
+    }
+  }
+
+  function fmtLapTimer(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var m = Math.floor(sec / 60);
+    var s = sec - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
+  }
+
+  function updateCockpitDashboard(liveOrder, nowClock) {
+    if (!cockpitRig || !cockpitRig.group.visible || !player) return;
+
+    // Rate-limit canvas redraw to ~24 Hz and dirty-check telemetry state
+    var tick = Math.floor((nowClock || performance.now() * 0.001) * 24);
+    if (tick === cockpitLastDashTick) return;
+    cockpitLastDashTick = tick;
+
+    var kmh = Math.min(MAX_KMH, Math.round(player.speed * KMH_PER_SPEED));
+    var gearNum = player.gear || 0;
+    var gearStr = gearNum === 0 ? 'N' : String(gearNum);
+    var rpm = Math.round((player.rpm || ENGINE_IDLE_RPM) / 50) * 50;
+    var rpmNorm = clamp((rpm - ENGINE_IDLE_RPM) / (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM), 0, 1);
+    var order = liveOrder || raceOrder();
+    var pos = order.indexOf(player) + 1;
+    var totalCars = order.length || 10;
+    var dispLap = clamp(Math.max(1, player.lap), 1, state.totalLaps);
+    var lapSec = state.started ? Math.max(0, state.raceTime - (player.lapStartTime || 0)) : 0;
+    var lapTimeStr = fmtLapTimer(lapSec);
+    var drsOn = (player.drsVisual || 0) > 0.5;
+    var brkOn = !!player.braking;
+    var flashOn = rpm >= 14000 ? (Math.floor((nowClock || 0) * 14) % 2 === 0) : false;
+
+    // Update physical 3D LED shift domes on the steering wheel brow
+    var litCount = rpm >= 8200 ? Math.round(clamp((rpm - 8200) / (14300 - 8200), 0, 1) * 15) : 0;
+    for (var i = 0; i < cockpitRig.shiftLeds.length; i++) {
+      var led = cockpitRig.shiftLeds[i];
+      var isLit = rpm >= 14000 ? flashOn : (i < litCount);
+      led.material.color.setHex(isLit ? led.userData.onColor : 0x1b2029);
+    }
+
+    var key = kmh + '|' + gearStr + '|' + rpm + '|' + pos + '|' + dispLap + '|' + lapTimeStr + '|' + (drsOn ? 1 : 0) + '|' + (brkOn ? 1 : 0) + '|' + (flashOn ? 1 : 0);
+    if (key === cockpitLastDashKey) return;
+    cockpitLastDashKey = key;
+
+    var ctx = cockpitRig.dashCtx;
+    var W = 512, H = 288;
+
+    // Matte OLED background with subtle top glow
+    ctx.fillStyle = '#07090e';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, W - 8, H - 8);
+
+    // 1. Top Strip: 15 Live LED Gear-Shift Lights
+    ctx.fillStyle = '#0d111a';
+    ctx.fillRect(14, 12, W - 28, 30);
+    for (var j = 0; j < 15; j++) {
+      var cx = 34 + j * 31.7;
+      var cy = 27;
+      var on = rpm >= 14000 ? flashOn : (j < litCount);
+      var col = j < 5 ? '#22c55e' : (j < 10 ? '#ef4444' : '#38bdf8');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = on ? col : '#1c2230';
+      ctx.fill();
+      if (on) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    }
+
+    // 2. Horizontal RPM Bar directly below shift LEDs
+    var barX = 16, barY = 50, barW = W - 32, barH = 14;
+    ctx.fillStyle = '#151b26';
+    ctx.fillRect(barX, barY, barW, barH);
+    var grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+    grad.addColorStop(0.0, '#22c55e');
+    grad.addColorStop(0.55, '#f59e0b');
+    grad.addColorStop(0.85, '#ef4444');
+    grad.addColorStop(1.0, '#38bdf8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(barX, barY, Math.max(8, barW * rpmNorm), barH);
+
+    // 3. Center Column: Giant Gear Indicator (N, 1-10)
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(184, 74, 144, 140);
+    ctx.strokeStyle = rpm >= 13900 ? '#ff3b30' : '#e10600';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(184, 74, 144, 140);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px system-ui, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('GEAR', 256, 80);
+
+    ctx.fillStyle = gearNum === 0 ? '#facc15' : '#ffffff';
+    ctx.font = gearStr.length > 1 ? '900 84px system-ui, Arial, sans-serif' : '900 100px system-ui, Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(gearStr, 256, 152);
+
+    // 4. Left Column: Live Speed (km/h) + Status Badges
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px system-ui, Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('SPEED', 22, 82);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 62px system-ui, Arial, sans-serif';
+    ctx.fillText(String(kmh), 20, 102);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '700 15px system-ui, Arial, sans-serif';
+    ctx.fillText('KM/H', 22, 168);
+
+    // DRS / BRK pill badges
+    ctx.fillStyle = drsOn ? '#16a34a' : '#1b2230';
+    ctx.fillRect(20, 190, 62, 24);
+    ctx.fillStyle = drsOn ? '#ffffff' : '#64748b';
+    ctx.font = '800 14px system-ui, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DRS', 51, 202);
+
+    ctx.fillStyle = brkOn ? '#dc2626' : '#1b2230';
+    ctx.fillRect(90, 190, 62, 24);
+    ctx.fillStyle = brkOn ? '#ffffff' : '#64748b';
+    ctx.fillText('BRK', 121, 202);
+
+    // 5. Right Column: Live RPM + Race Position
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px system-ui, Arial, sans-serif';
+    ctx.fillText('RPM', W - 22, 82);
+
+    ctx.fillStyle = rpm >= 13600 ? '#ff4d42' : '#38bdf8';
+    ctx.font = '900 38px system-ui, Arial, sans-serif';
+    ctx.fillText(rpm.toLocaleString ? rpm.toLocaleString('en-US') : String(rpm), W - 20, 104);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 15px system-ui, Arial, sans-serif';
+    ctx.fillText('POSITION', W - 22, 152);
+
+    ctx.fillStyle = pos === 1 ? '#facc15' : (pos === 2 ? '#e2e8f0' : (pos === 3 ? '#f59e0b' : '#ffffff'));
+    ctx.font = '900 36px system-ui, Arial, sans-serif';
+    ctx.fillText('P' + pos + '/' + totalCars, W - 20, 172);
+
+    // 6. Bottom Telemetry Strip: Current Lap & Lap Timer
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(14, 226, W - 28, 48);
+    ctx.strokeStyle = '#263042';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 226, W - 28, 48);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px system-ui, Arial, sans-serif';
+    ctx.fillText('LAP', 28, 250);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 26px system-ui, Arial, sans-serif';
+    ctx.fillText(dispLap + '/' + state.totalLaps, 72, 250);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px system-ui, Arial, sans-serif';
+    ctx.fillText('LAP TIME', W - 156, 250);
+    ctx.fillStyle = '#22c55e';
+    ctx.font = '900 28px system-ui, Arial, sans-serif';
+    ctx.fillText(lapTimeStr, W - 26, 250);
+
+    cockpitRig.dashTex.needsUpdate = true;
   }
 
   // ---------- Build / Rebuild Selected Track ----------
@@ -3579,8 +4293,12 @@
         exhaustGlowMat: model.exhaustGlowMat,
         drsFlapPivot: model.drsFlapPivot,
         steerWheelPivot: model.steerWheelPivot,
+        helmet: model.helmet,
+        visor: model.visor,
+        exteriorHalo: model.exteriorHalo,
         u: 0.985 - idx * 0.006,
         lap: 0,
+        lapStartTime: 0,
         speed: 0,
         offset: (idx % 2 ? 3.2 : -3.2),
         finished: false,
@@ -3604,6 +4322,8 @@
         shiftCutTimer: 0,
         shiftRecoverTimer: 0,
         revBlipTimer: 0,
+        paddleUpAnim: 0,
+        paddleDownAnim: 0,
         launchSoundArmed: true,
         drsVisual: 0,
         brakeHeat: 0,
@@ -3617,7 +4337,10 @@
       };
       model.group.visible = car.active;
       cars.push(car);
-      if (d.player) player = car;
+      if (d.player) {
+        player = car;
+        attachCockpitRig(player);
+      }
     });
 
     rebuildActiveCarsCache();
@@ -3656,6 +4379,7 @@
       c.group.visible = true;
       c.u = 1 - (11 + slot * 9.5) / len;
       c.lap = 0;
+      c.lapStartTime = 0;
       c.speed = 0;
       c.finished = false;
       c.finishTime = 0;
@@ -3683,6 +4407,8 @@
       c.shiftCutTimer = 0;
       c.shiftRecoverTimer = 0;
       c.revBlipTimer = 0;
+      c.paddleUpAnim = 0;
+      c.paddleDownAnim = 0;
       c.launchSoundArmed = true;
       var pose = carPoseAt(c.u, c.offset);
       c.group.position.set(pose.x, 0, pose.z);
@@ -3734,6 +4460,9 @@
     if (!scene || !player) return;
     var pos = player.group.position.clone();
     var rot = player.group.rotation.clone();
+    if (cockpitRig && cockpitRig.group.parent === player.group) {
+      player.group.remove(cockpitRig.group);
+    }
     disposeGroupResources(player.group);
     scene.remove(player.group);
     var model = buildCar(cfg);
@@ -3748,6 +4477,11 @@
     player.exhaustGlowMat = model.exhaustGlowMat;
     player.drsFlapPivot = model.drsFlapPivot;
     player.steerWheelPivot = model.steerWheelPivot;
+    player.helmet = model.helmet;
+    player.visor = model.visor;
+    player.exteriorHalo = model.exteriorHalo;
+    attachCockpitRig(player);
+    syncCockpitVisibility();
     buildBoard();
     drawMinimap();
   }
@@ -4014,6 +4748,7 @@
       resetCarsToGrid();
       if (window.RaceAudio) window.RaceAudio.update(0, false, false, false, false);
     }
+    syncCockpitVisibility();
   }
 
   function getTrackPreviewPoints(trackId) {
@@ -5246,6 +5981,8 @@
             c.shiftRecoverTimer = Math.max(0, c.shiftRecoverTimer - dt);
           }
           if (c.revBlipTimer > 0) c.revBlipTimer = Math.max(0, c.revBlipTimer - dt);
+          if (c.paddleUpAnim > 0) c.paddleUpAnim = Math.max(0, c.paddleUpAnim - dt * 5.2);
+          if (c.paddleDownAnim > 0) c.paddleDownAnim = Math.max(0, c.paddleDownAnim - dt * 5.2);
 
           if (state.started && !c.finished) {
             if (c.gear === 0) {
@@ -5269,6 +6006,7 @@
               c.shiftCutTimer = SHIFT_CUT_DURATION;
               c.shiftRecoverTimer = 0;
               c.revBlipTimer = 0;
+              c.paddleUpAnim = 1.0;
               if (window.RaceAudio && window.RaceAudio.playGearShift) {
                 window.RaceAudio.playGearShift(true, clamp((c.rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0.2, 1));
               }
@@ -5278,6 +6016,7 @@
               c.downshiftCooldown = brkP > 0.22 ? 0.12 : 0.28;
               c.upshiftTimer = Math.max(c.upshiftTimer, 0.55); // prevent immediate bounce back up
               c.revBlipTimer = 0.13;
+              c.paddleDownAnim = 1.0;
               c.shiftCutTimer = 0;
               c.shiftRecoverTimer = 0;
               if (window.RaceAudio && window.RaceAudio.playGearShift) {
@@ -5329,6 +6068,7 @@
         if (c.u >= 1) {
           c.u -= 1;
           c.lap++;
+          c.lapStartTime = state.raceTime;
           if (c.lap > state.totalLaps) {
             c.finished = true;
             c.finishTime = state.raceTime;
@@ -5618,13 +6358,15 @@
       }
     }
 
-    // Closer, smoother racing camera with smoothed cornering heading, speed FOV & lateral-G tilt
+    // Closer, smoother racing camera with upgraded First-Person F1 Cockpit View
+    syncCockpitVisibility();
     var speedRatio = player ? clamp(player.speed / TOP_SPEED, 0, 1) : 0;
     if (player) {
       var pose = carPoseAt(player.u, player.offset);
       var fhx = Math.sin(pose.heading), fhz = Math.cos(pose.heading);
       var desiredFov = 64;
       var targetBank = 0;
+      var isCockpitActive = (!state.countingDown && state.cameraMode === 'cockpit');
 
       if (state.countingDown) {
         countdownElapsed += dt;
@@ -5636,14 +6378,68 @@
         _desiredPos.set(pose.x - rx * dist, lerp(4.8, 2.48, sweepT), pose.z - rz * dist);
         _desiredLook.set(pose.x + fhx * lerp(4, 11.5, sweepT), lerp(1.75, 1.02, sweepT), pose.z + fhz * lerp(4, 11.5, sweepT));
         desiredFov = lerp(54, 58, sweepT);
-      } else if (state.cameraMode === 'cockpit') {
-        var cockpitHeading = pose.heading - player.headingOffset * 0.85 - player.slipAngle * 0.35;
-        camHeading = lerpAngle(camHeading, cockpitHeading, 1 - Math.exp(-14.0 * dt));
-        var ckx = Math.sin(camHeading), ckz = Math.cos(camHeading);
-        _desiredPos.set(pose.x + ckx * 0.25, 1.22, pose.z + ckz * 0.25);
-        _desiredLook.set(pose.x + ckx * 16, 1.05, pose.z + ckz * 16);
-        desiredFov = 74 + speedRatio * 10;
-        targetBank = clamp(player.latG * 0.0018, -0.055, 0.055);
+      } else if (isCockpitActive) {
+        // Animate sculpted 3D steering wheel, racing gloves, articulated forearms, paddles & OLED dashboard
+        if (cockpitRig) {
+          cockpitRig.wheelPivot.rotation.z = clamp(player.steerAngle * 2.55, -1.18, 1.18);
+          var upPull = Math.sin(clamp(player.paddleUpAnim || 0, 0, 1) * Math.PI);
+          var dnPull = Math.sin(clamp(player.paddleDownAnim || 0, 0, 1) * Math.PI);
+          cockpitRig.paddleUpPivot.rotation.y = -upPull * 0.34;
+          cockpitRig.paddleDownPivot.rotation.y = dnPull * 0.34;
+          if (cockpitRig.fingerShiftPivots && cockpitRig.fingerShiftPivots.length >= 2) {
+            cockpitRig.fingerShiftPivots[0].rotation.y = dnPull * 0.30;  // Left hand downshift finger
+            cockpitRig.fingerShiftPivots[1].rotation.y = -upPull * 0.30; // Right hand upshift finger
+          }
+
+          // Subtle realistic cockpit vibration driven by acceleration, high speed, slip & off-track rumble
+          var accelVib = (state.started && input.y > 0.25 && speedRatio < 0.45) ? 0.0018 * input.y : 0;
+          var speedVib = state.started ? (speedRatio * speedRatio * 0.0024) : 0.0004;
+          var roughVib = (player.offTrackBlend || 0) * 0.0065 * speedRatio + (player.tyreSlip || 0) * 0.0028;
+          var vibAmp = accelVib + speedVib + roughVib;
+          cockpitVibPhase += dt * (28.0 + speedRatio * 34.0);
+          var wVibX = Math.sin(cockpitVibPhase * 1.3) * vibAmp * 0.45;
+          var wVibY = Math.cos(cockpitVibPhase * 1.9) * vibAmp * 0.65;
+          cockpitRig.wheelMount.position.set(wVibX, 0.748 + wVibY, 0.680);
+
+          // Articulate forearms dynamically from rotating gloved wrists back to seated driver shoulders
+          cockpitRig.wheelMount.updateMatrixWorld(true);
+          if (cockpitRig.forearmMeshes && cockpitRig.wristAnchors) {
+            for (var ai2 = 0; ai2 < cockpitRig.forearmMeshes.length; ai2++) {
+              var fa = cockpitRig.forearmMeshes[ai2];
+              var wa = cockpitRig.wristAnchors[ai2];
+              wa.obj.getWorldPosition(_armWristLocal);
+              cockpitRig.group.worldToLocal(_armWristLocal);
+              _armShoulderLocal.copy(fa.shoulder);
+              _armDir.subVectors(_armWristLocal, _armShoulderLocal);
+              var armLen = Math.max(0.12, _armDir.length());
+              _armMid.addVectors(_armShoulderLocal, _armWristLocal).multiplyScalar(0.5);
+              fa.mesh.position.copy(_armMid);
+              fa.mesh.scale.set(1, armLen, 1);
+              _armDir.normalize();
+              fa.mesh.quaternion.setFromUnitVectors(_armUp, _armDir);
+            }
+          }
+
+          updateCockpitDashboard(liveOrder, flagClock);
+        }
+
+        // Seated driver eye-level local transform (natural horizon, clear track & apexes, nose, front tyres, halo & wheel)
+        player.group.updateMatrixWorld();
+        var eyeVibX = Math.sin(cockpitVibPhase * 1.1) * (speedRatio * speedRatio * 0.0022 + (player.offTrackBlend || 0) * 0.007);
+        var eyeVibY = Math.cos(cockpitVibPhase * 1.7) * (speedRatio * speedRatio * 0.0028 + (player.offTrackBlend || 0) * 0.008 + (input.y > 0.3 && speedRatio < 0.35 ? 0.0014 : 0));
+        _cockpitEye.set(eyeVibX, 0.955 + eyeVibY, 0.14);
+        _cockpitEye.applyMatrix4(player.group.matrixWorld);
+
+        // Subtle apex look-into-turn anticipation while keeping steering wheel centered and readable
+        var apexLookX = clamp(-player.steerAngle * 0.95, -0.45, 0.45);
+        _cockpitLook.set(apexLookX, 0.76 + eyeVibY * 0.4, 18.0);
+        _cockpitLook.applyMatrix4(player.group.matrixWorld);
+
+        camPos.copy(_cockpitEye);
+        camLook.copy(_cockpitLook);
+        camHeading = pose.heading - player.headingOffset;
+        desiredFov = 58 + speedRatio * 6;
+        targetBank = clamp(player.latG * 0.0014, -0.040, 0.040);
       } else if (state.cameraMode === 'orbit') {
         var ot = state.raceTime * 0.22;
         camHeading = pose.heading;
@@ -5665,10 +6461,12 @@
         targetBank = clamp(player.latG * 0.0022, -0.068, 0.068);
       }
 
-      var posRate = state.countingDown ? 8.5 : (state.cameraMode === 'cockpit' ? 18.0 : 11.8);
-      var lookRate = state.countingDown ? 9.5 : (state.cameraMode === 'cockpit' ? 20.0 : 13.5);
-      camPos.lerp(_desiredPos, 1 - Math.exp(-posRate * dt));
-      camLook.lerp(_desiredLook, 1 - Math.exp(-lookRate * dt));
+      if (!isCockpitActive) {
+        var posRate = state.countingDown ? 8.5 : 11.8;
+        var lookRate = state.countingDown ? 9.5 : 13.5;
+        camPos.lerp(_desiredPos, 1 - Math.exp(-posRate * dt));
+        camLook.lerp(_desiredLook, 1 - Math.exp(-lookRate * dt));
+      }
       camBank = lerp(camBank, targetBank, 1 - Math.exp(-7.2 * dt));
 
       if (Math.abs(desiredFov - camera.fov) > 0.01) {
@@ -5866,7 +6664,23 @@
       setInRaceView: setInRaceView,
       setPaused: setPaused,
       setTotalLaps: function (n) { state.totalLaps = parseInt(n, 10) || 3; buildBoard(); updateHUD(); },
-      setCameraMode: function (m) { state.cameraMode = m; var c = $('camera-mode'); if (c) c.value = m; },
+      setCameraMode: function (m) {
+        state.cameraMode = m;
+        var c = $('camera-mode'); if (c) c.value = m;
+        syncCockpitVisibility();
+      },
+      getCockpitState: function () {
+        if (!cockpitRig || !player) return null;
+        return {
+          visible: !!cockpitRig.group.visible,
+          wheelRotZ: +cockpitRig.wheelPivot.rotation.z.toFixed(4),
+          paddleUpRotY: +cockpitRig.paddleUpPivot.rotation.y.toFixed(4),
+          paddleDownRotY: +cockpitRig.paddleDownPivot.rotation.y.toFixed(4),
+          hudHidden: cockpitHudActive,
+          dashKey: cockpitLastDashKey,
+          helmetHidden: player.helmet ? !player.helmet.visible : false
+        };
+      },
       setQuality: applyQuality,
       buildCar: buildCar,
       buildDriverAvatar: buildDriverAvatar,

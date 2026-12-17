@@ -1381,6 +1381,19 @@ table.board tr.you td {
   transition: width 0.05s linear, background-color 0.08s linear;
 }
 
+/* Cockpit Mode: hide redundant bottom-left speedometer & top-left telemetry cards
+   so the 3D steering wheel digital dashboard never overlaps the HUD */
+#screen-race.cockpit-mode .hud-bl,
+#screen-race.cockpit-mode .hud-tl {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#screen-race.cockpit-mode .hud-leaderboard {
+  top: 14px;
+}
+
 /* 5 Red Starting Lights */
 .start-lights {
   position: absolute;
