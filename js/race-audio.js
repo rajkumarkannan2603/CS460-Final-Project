@@ -7,7 +7,7 @@
    - 4-layer crossfaded F1 V6-Hybrid engine (idle, mid-load, high-RPM scream,
      off-throttle overrun/decel) + MGU-H turbo whine + dynamic exhaust formant
      filtering + soft waveshaper saturation
-   - Synchronized 8-speed automatic gear shifting (upshift ignition cut + bark,
+   - Synchronized 10-speed automatic gear shifting (upshift ignition cut + bark,
      downshift rev-match throttle blip + exhaust crackle)
    - Deceleration exhaust pops/crackles, slip-driven tyre squeal, speed/surface
      asphalt & off-track gravel road noise, quadratic high-speed wind rush,
@@ -865,9 +865,9 @@
       var doppler = clamp(opp.doppler || 1.0, 0.72, 1.38);
       var pan = clamp(opp.pan || 0, -0.92, 0.92);
 
-      // Estimate AI engine RPM curve (7,000..14,200 RPM based on speed + gear cycling)
-      var aiGearFrac = (sr * 7.2) % 1;
-      var aiRpm = 4400 + sr * 8400 + aiGearFrac * 1800;
+      // Estimate AI engine RPM curve (4,400..14,400 RPM across 10-speed gearbox)
+      var aiGearFrac = (sr * 9.2) % 1;
+      var aiRpm = 4400 + sr * 8200 + aiGearFrac * 1800;
       var rate = clamp((aiRpm / 8800) * doppler * voice.timbreOffset, 0.45, 2.25);
 
       // Inverse-distance rolloff + air absorption lowpass filter
@@ -917,8 +917,8 @@
       inView       = !!inRaceView;
       countingDown = false;
       revBlip      = 0;
-      gear         = sr < 0.02 ? 0 : clamp(Math.ceil(sr * 8), 1, 8);
-      rpm          = active ? (4600 + sr * 8200 + ((sr * 7.5) % 1) * 2000 + thr * 600) : 4200;
+      gear         = sr < 0.02 ? 0 : clamp(Math.ceil(sr * 10), 1, 10);
+      rpm          = active ? (4600 + sr * 8000 + ((sr * 9.2) % 1) * 2000 + thr * 600) : 4200;
     }
 
     // Smoothly duck background music during live racing; keep music continuous across every screen
@@ -1002,12 +1002,12 @@
       turboGain.gain.setTargetAtTime(turboLvl, now, 0.05);
     }
 
-    // Master engine level (with brief F1 seamless-shift ignition cut dip during upshifts)
-    var cutMult = now < shiftCutUntil ? 0.54 : 1.0;
+    // Master engine level (with crisp 100 ms upshift ignition-cut dip + smooth torque recovery)
+    var cutMult = now < shiftCutUntil ? 0.46 : 1.0;
     var baseEngLvl = active
       ? (0.20 + rpmNorm * 0.16 + load * 0.10) * cutMult
       : (countingDown ? (0.14 + load * 0.14) : 0.095);
-    engMasterGain.gain.setTargetAtTime(baseEngLvl, now, now < shiftCutUntil ? 0.012 : 0.045);
+    engMasterGain.gain.setTargetAtTime(baseEngLvl, now, now < shiftCutUntil ? 0.014 : 0.042);
 
     // ---- B. High-Speed Aerodynamic Wind Noise ----
     var windLvl = active ? Math.pow(sr, 2.1) * 0.22 : 0.0001;
@@ -1065,36 +1065,48 @@
     var r = clamp(rpmNorm !== undefined ? rpmNorm : 0.78, 0.25, 1.0);
 
     if (upshift) {
-      // Brief 65 ms F1 seamless-shift ignition cut on main engine bus
-      shiftCutUntil = now + 0.068;
+      // Crisp 85 ms (80-120 ms) F1 power interruption & ignition cut synchronized with physics
+      shiftCutUntil = now + 0.088;
 
-      // Crisp exhaust ignition-cut bark
+      // Crisp exhaust ignition-cut bark synchronized with RPM drop
       var bark = ctx.createOscillator();
       var flt = ctx.createBiquadFilter();
       var g = ctx.createGain();
       bark.type = 'sawtooth';
-      bark.frequency.setValueAtTime(260 + r * 140, now);
-      bark.frequency.exponentialRampToValueAtTime(105 + r * 40, now + 0.068);
+      bark.frequency.setValueAtTime(280 + r * 145, now);
+      bark.frequency.exponentialRampToValueAtTime(102 + r * 38, now + 0.095);
       flt.type = 'bandpass';
-      flt.frequency.setValueAtTime(780 + r * 620, now);
+      flt.frequency.setValueAtTime(860 + r * 640, now);
+      flt.frequency.exponentialRampToValueAtTime(440, now + 0.10);
       flt.Q.value = 1.6;
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.20, now + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      g.gain.linearRampToValueAtTime(0.22, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
       bark.connect(flt); flt.connect(g); g.connect(engineBus);
-      bark.start(now); bark.stop(now + 0.085);
+      bark.start(now); bark.stop(now + 0.12);
 
-      // Pneumatic paddle-shift mechanical thump
+      // Pneumatic paddle-shift mechanical actuation + re-engagement latch at ~95 ms
       if (noiseBuffer) {
         var n = ctx.createBufferSource();
         n.buffer = noiseBuffer;
         var bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass'; bp.frequency.value = 1650; bp.Q.value = 2.4;
+        bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 2.2;
         var ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.14, now);
-        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+        ng.gain.setValueAtTime(0.15, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
         n.connect(bp); bp.connect(ng); ng.connect(engineBus);
-        n.start(now, Math.random() * 0.5, 0.038);
+        n.start(now, Math.random() * 0.5, 0.042);
+
+        var n2 = ctx.createBufferSource();
+        n2.buffer = noiseBuffer;
+        var bp2 = ctx.createBiquadFilter();
+        bp2.type = 'bandpass'; bp2.frequency.value = 960; bp2.Q.value = 2.0;
+        var ng2 = ctx.createGain();
+        ng2.gain.setValueAtTime(0.001, now + 0.092);
+        ng2.gain.linearRampToValueAtTime(0.11, now + 0.098);
+        ng2.gain.exponentialRampToValueAtTime(0.001, now + 0.132);
+        n2.connect(bp2); bp2.connect(ng2); ng2.connect(engineBus);
+        n2.start(now + 0.092, Math.random() * 0.5, 0.048);
       }
     } else {
       // Downshift: realistic automatic rev-match throttle blip + exhaust pop!
@@ -1137,6 +1149,47 @@
         playExhaustPop(0.55 + r * 0.35);
       }
     }
+  }
+
+  // Realistic standing-start F1 launch surge (exhaust bite + brief rear-tyre traction chirp)
+  function playLaunchSurge() {
+    if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('mid');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(0.58, now);
+    src.playbackRate.exponentialRampToValueAtTime(1.18, now + 0.36);
+
+    var flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.Q.value = 1.6;
+    flt.frequency.setValueAtTime(980, now);
+    flt.frequency.exponentialRampToValueAtTime(3600, now + 0.34);
+
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+
+    src.connect(flt); flt.connect(g); g.connect(engineBus);
+    src.start(now); src.stop(now + 0.46);
+
+    // Subtle standing-start rear tyre traction chirp
+    var chirp = ctx.createBufferSource();
+    chirp.buffer = getLoopBuffer('tyre');
+    chirp.loop = true;
+    chirp.playbackRate.setValueAtTime(0.95, now);
+    chirp.playbackRate.linearRampToValueAtTime(1.15, now + 0.24);
+    var cFlt = ctx.createBiquadFilter();
+    cFlt.type = 'bandpass'; cFlt.frequency.value = 1620; cFlt.Q.value = 3.0;
+    var cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.001, now);
+    cg.gain.linearRampToValueAtTime(0.11, now + 0.035);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    chirp.connect(cFlt); cFlt.connect(cg); cg.connect(envBus);
+    chirp.start(now); chirp.stop(now + 0.30);
   }
 
   // ---------- Realistic Engine Startup & Shutdown Sequences ----------
@@ -1691,6 +1744,7 @@
     updateAIOpponents: updateAIOpponents,
     playGearShift: playGearShift,
     playExhaustPop: playExhaustPop,
+    playLaunchSurge: playLaunchSurge,
     playEngineStartup: playEngineStartup,
     playEngineShutdown: playEngineShutdown,
     playClick: playClick,

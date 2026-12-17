@@ -427,7 +427,7 @@
       var pick = p % 4;
       var col = pick === 0 ? 'rgba(182,196,154,0.22)'
         : (pick === 1 ? 'rgba(222,216,170,0.20)'
-        : (pick === 2 ? 'rgba(164,158,136,0.16)' : 'rgba(202,214,174,0.18)'));
+          : (pick === 2 ? 'rgba(164,158,136,0.16)' : 'rgba(202,214,174,0.18)'));
       stampWrap(ctx, px, py, rad, col);
       var bCol = (p % 2 === 0) ? 'rgba(170,170,170,0.18)' : 'rgba(92,92,92,0.18)';
       stampWrap(bCtx, px, py, rad * 0.75, bCol);
@@ -443,7 +443,7 @@
       var mode = i % 5;
       ctx.strokeStyle = mode === 0 ? 'rgba(232,226,184,0.34)'
         : (mode === 1 ? 'rgba(148,164,122,0.30)'
-        : (mode === 2 ? 'rgba(130,122,104,0.20)' : 'rgba(196,208,168,0.28)'));
+          : (mode === 2 ? 'rgba(130,122,104,0.20)' : 'rgba(196,208,168,0.28)'));
       ctx.lineWidth = 1.0 + (i % 2) * 0.5;
       ctx.beginPath();
       ctx.moveTo(gx, gy); ctx.lineTo(ex, ey);

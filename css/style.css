@@ -1343,8 +1343,9 @@ table.board tr.you td {
   color: #fff;
   font-weight: 900;
   font-size: 11px;
-  min-width: 24px;
+  min-width: 30px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .speedo-meta {

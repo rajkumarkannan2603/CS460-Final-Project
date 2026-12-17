@@ -62,7 +62,9 @@
     }
   };
 
-  var TOP_SPEED = 0.96;
+  var MAX_KMH = 360;
+  var TOP_SPEED = 0.98;
+  var KMH_PER_SPEED = MAX_KMH / TOP_SPEED; // exact 360 km/h at TOP_SPEED
   var TRACK_HALF_WIDTH = 10.0;
   var OFF_TRACK_EDGE = 9.0;
   var BARRIER_LIMIT = 11.4;
@@ -70,20 +72,20 @@
   var DIFFICULTIES = {
     easy: {
       label: 'Easy',
-      aiTopFactor: 0.72,
-      aiCornerGrip: 0.84,
-      aiCornerFloor: 0.54,
-      aiAccel: 0.011,
-      aiBrake: 0.024,
+      aiTopFactor: 0.74,
+      aiCornerGrip: 0.86,
+      aiCornerFloor: 0.56,
+      aiAccel: 0.00084,
+      aiBrake: 0.018,
       aiReaction: 0.055,
       aiAggression: 0.35,
       aiLineSkill: 0.38,
       aiDefense: 0.25,
-      playerBrakeMult: 1.18,
-      playerGrassDrag: 0.0022,
+      playerBrakeMult: 1.16,
+      playerGrassDrag: 0.00085,
       playerSteerAssist: 0.24,
-      playerCentrifugal: 0.35,
-      playerGrip: 1.24,
+      playerCentrifugal: 0.34,
+      playerGrip: 1.26,
       playerStability: 5.2,
       playerUndersteer: 0.32,
       playerOversteer: 0.16,
@@ -91,44 +93,44 @@
     },
     medium: {
       label: 'Medium',
-      aiTopFactor: 0.925,
-      aiCornerGrip: 1.18,
+      aiTopFactor: 0.93,
+      aiCornerGrip: 1.22,
       aiCornerFloor: 0.75,
-      aiAccel: 0.0175,
-      aiBrake: 0.040,
+      aiAccel: 0.00112,
+      aiBrake: 0.026,
       aiReaction: 0.105,
       aiAggression: 0.70,
       aiLineSkill: 0.78,
       aiDefense: 0.62,
       playerBrakeMult: 1.05,
-      playerGrassDrag: 0.0038,
+      playerGrassDrag: 0.00135,
       playerSteerAssist: 0.06,
-      playerCentrifugal: 0.72,
-      playerGrip: 1.04,
+      playerCentrifugal: 0.68,
+      playerGrip: 1.08,
       playerStability: 3.4,
-      playerUndersteer: 0.62,
-      playerOversteer: 0.52,
+      playerUndersteer: 0.58,
+      playerOversteer: 0.48,
       playerOffTrackGrip: 0.46
     },
     hard: {
       label: 'Hard',
-      aiTopFactor: 0.998,
-      aiCornerGrip: 1.54,
+      aiTopFactor: 0.996,
+      aiCornerGrip: 1.56,
       aiCornerFloor: 0.85,
-      aiAccel: 0.024,
-      aiBrake: 0.056,
+      aiAccel: 0.00134,
+      aiBrake: 0.034,
       aiReaction: 0.155,
       aiAggression: 0.96,
       aiLineSkill: 1.0,
       aiDefense: 0.94,
       playerBrakeMult: 1.00,
-      playerGrassDrag: 0.0052,
+      playerGrassDrag: 0.00185,
       playerSteerAssist: 0.0,
-      playerCentrifugal: 1.00,
-      playerGrip: 0.92,
+      playerCentrifugal: 0.96,
+      playerGrip: 0.96,
       playerStability: 2.1,
-      playerUndersteer: 0.88,
-      playerOversteer: 0.90,
+      playerUndersteer: 0.84,
+      playerOversteer: 0.84,
       playerOffTrackGrip: 0.36
     }
   };
@@ -199,16 +201,40 @@
   var camBank = 0;
 
   // Lightweight bicycle-model vehicle physics constants
-  var CAR_SPEED_SCALE = 57.6; // converts internal speed units to scene m/s
+  var CAR_SPEED_SCALE = 66.0; // true physical world movement scale matching 0-360 km/h speedometer
   var CAR_WHEELBASE = 3.4;    // effective F1 wheelbase (scene meters)
   var STEER_MAX_LOW = 0.46;   // ~26.4 deg max front wheel angle at low speeds
-  var STEER_MAX_HIGH = 0.14;  // ~8.0 deg max front wheel angle at top speed
+  var STEER_MAX_HIGH = 0.120; // ~6.9 deg max front wheel angle at 360 km/h top speed
 
-  // 8-speed automatic F1 transmission & RPM constants (0 = Neutral, 1..8 = Gears)
-  var GEAR_MAX_SPEED = [0, 0.28, 0.40, 0.51, 0.62, 0.72, 0.82, 0.90, 0.99];
+  // 10-speed automatic F1 transmission & realistic shift timing constants (0 = Neutral, 1..10 = Gears)
+  // Speed bands: G1 0-40, G2 40-75, G3 75-110, G4 110-145, G5 145-180,
+  //              G6 180-215, G7 215-250, G8 250-285, G9 285-325, G10 325-360 km/h
+  var GEAR_COUNT = 10;
+  var GEAR_MIN_KMH = [0,  0, 40,  75, 110, 145, 180, 215, 250, 285, 325];
+  var GEAR_MAX_KMH = [0, 40, 75, 110, 145, 180, 215, 250, 285, 325, 360];
+  var GEAR_TORQUE  = [0, 1.38, 1.24, 1.12, 0.94, 0.88, 0.86, 0.87, 0.88, 0.90, 0.90];
+  var UPSHIFT_MIN_INTERVAL = 0.66;  // crisp 0.6-0.9 s minimum interval (never restricts launch)
+  var SHIFT_CUT_DURATION   = 0.085; // 85 ms (80-120 ms) seamless shift power interruption
+  var SHIFT_RECOVER_TIME   = 0.125; // 125 ms brisk progressive torque restoration after shift cut
   var ENGINE_IDLE_RPM = 4200;
   var ENGINE_REDLINE_RPM = 14400;
   var ENGINE_MAX_RPM = 15000;
+
+  // Close-ratio 10-speed RPM model: maps each gear's speed band cleanly up to 14,400 RPM
+  // with distinct 3,000-4,800 RPM upshift drops and continuous below-band downshift scaling
+  function computeGearRpm(gear, kmh) {
+    if (gear <= 1) {
+      return ENGINE_IDLE_RPM + (kmh / GEAR_MAX_KMH[1]) * (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM);
+    }
+    var gMin = GEAR_MIN_KMH[gear];
+    var gMax = GEAR_MAX_KMH[gear];
+    var entryRpm = lerp(9200, 11350, (gear - 2) / (GEAR_COUNT - 2));
+    if (kmh >= gMin) {
+      var frac = (kmh - gMin) / Math.max(1, gMax - gMin);
+      return entryRpm + frac * (ENGINE_REDLINE_RPM - entryRpm);
+    }
+    return ENGINE_IDLE_RPM + (kmh / Math.max(1, gMin)) * (entryRpm - ENGINE_IDLE_RPM);
+  }
 
   // Reusable zero-GC scratch objects for RaceAudio telemetry & top-3 spatialized AI voices
   var _audioPayload = {
@@ -3573,9 +3599,12 @@
         tyreSlip: 0,
         gear: 0,
         rpm: ENGINE_IDLE_RPM,
-        shiftCooldown: 0,
-        shiftDipTimer: 0,
+        upshiftTimer: 0,
+        downshiftCooldown: 0,
+        shiftCutTimer: 0,
+        shiftRecoverTimer: 0,
         revBlipTimer: 0,
+        launchSoundArmed: true,
         drsVisual: 0,
         brakeHeat: 0,
         targetOffset: 0,
@@ -3649,9 +3678,12 @@
       c.tyreSlip = 0;
       c.gear = 0;
       c.rpm = ENGINE_IDLE_RPM;
-      c.shiftCooldown = 0;
-      c.shiftDipTimer = 0;
+      c.upshiftTimer = 0;
+      c.downshiftCooldown = 0;
+      c.shiftCutTimer = 0;
+      c.shiftRecoverTimer = 0;
       c.revBlipTimer = 0;
+      c.launchSoundArmed = true;
       var pose = carPoseAt(c.u, c.offset);
       c.group.position.set(pose.x, 0, pose.z);
       c.group.rotation.set(0, pose.heading, 0);
@@ -3843,7 +3875,7 @@
 
       // Aerodynamic slipstream when trailing cleanly on a straight before pulling out
       if (nearestDist > 5.8 && nearestDist < 28 && effCurv < 0.08) {
-        targetSpeed = Math.min(TOP_SPEED, targetSpeed + 0.024 * (diff.aiAggression || 0.6) * dAggr);
+        targetSpeed = Math.min(TOP_SPEED, targetSpeed + 0.018 * (diff.aiAggression || 0.6) * dAggr);
       }
 
       // Only lift/match speed when directly boxed behind another car without lateral room yet
@@ -3866,13 +3898,16 @@
     if (c.overtakeTimer > 0) c.overtakeTimer = Math.max(0, c.overtakeTimer - dt);
     if (c.defendTimer > 0) c.defendTimer = Math.max(0, c.defendTimer - dt);
 
-    // Responsive delta-time acceleration, late braking, and fast post-collision recovery
+    // Progressive 10-speed-matched delta-time acceleration, aero braking & post-collision recovery
     var stepScale = dt * 60;
-    var recoveryBoost = c.speed < targetSpeed * 0.74 ? 1.24 : 1.0;
+    var aiSpeedRatio = clamp(c.speed / TOP_SPEED, 0, 1);
+    var aiGearCurve = lerp(1.52, 0.68, Math.pow(aiSpeedRatio, 0.72));
+    var recoveryBoost = c.speed < targetSpeed * 0.74 ? 1.14 : 1.0;
     if (c.speed < targetSpeed) {
-      c.speed = Math.min(targetSpeed, c.speed + diff.aiAccel * dAccel * recoveryBoost * stepScale);
+      c.speed = Math.min(targetSpeed, c.speed + diff.aiAccel * dAccel * aiGearCurve * recoveryBoost * stepScale);
     } else if (c.speed > targetSpeed + 0.012) {
-      c.speed = Math.max(targetSpeed, c.speed - diff.aiBrake * dBrake * stepScale);
+      var aiAeroBrake = 0.80 + 0.42 * aiSpeedRatio;
+      c.speed = Math.max(targetSpeed, c.speed - diff.aiBrake * dBrake * aiAeroBrake * stepScale);
       c.braking = true;
     }
 
@@ -4169,7 +4204,7 @@
     var pos = order.indexOf(player) + 1;
     var displayLap = clamp(Math.max(1, player.lap), 1, state.totalLaps);
     var speedRatio = clamp(player.speed / TOP_SPEED, 0, 1);
-    var kmh = Math.round(player.speed * 3.6 * 102);
+    var kmh = Math.min(MAX_KMH, Math.round(player.speed * KMH_PER_SPEED));
 
     var lapStr = displayLap + '/' + state.totalLaps;
     if (hudEls.lap && lastHud.lap !== lapStr) { hudEls.lap.textContent = lapStr; lastHud.lap = lapStr; }
@@ -4186,8 +4221,8 @@
     var drvStr = '#' + (player.driver.num || 7) + ' ' + (player.driver.name || 'You');
     if (hudEls.driver && lastHud.drv !== drvStr) { hudEls.driver.textContent = drvStr; lastHud.drv = drvStr; }
 
-    // Speedometer arc, live synchronized 8-speed gear & RPM telemetry readout
-    var gearNum = player.gear !== undefined ? player.gear : (kmh < 5 ? 0 : Math.min(8, Math.max(1, Math.ceil(speedRatio * 8))));
+    // Speedometer arc, live synchronized 10-speed gear & RPM telemetry readout
+    var gearNum = player.gear !== undefined ? player.gear : (kmh < 5 ? 0 : Math.min(GEAR_COUNT, Math.max(1, Math.ceil(speedRatio * GEAR_COUNT))));
     lastGear = gearNum;
     var gearStr = gearNum === 0 ? 'N' : 'G' + gearNum;
     if (hudEls.gear && lastHud.gear !== gearStr) { hudEls.gear.textContent = gearStr; lastHud.gear = gearStr; }
@@ -4456,14 +4491,16 @@
   }
 
   function inputVector(dt) {
-    var jRate = 1 - Math.exp(-15 * (dt || 0.016));
-    joy.x = lerp(joy.x, shape(joy.tx), jRate);
-    joy.y = lerp(joy.y, shape(joy.ty), jRate);
+    var d = dt || 0.016;
+    var jSteerRate = 1 - Math.exp(-16 * d);
+    var jThrottleRate = 1 - Math.exp(-34 * d); // immediate throttle response with zero launch lag
+    joy.x = lerp(joy.x, shape(joy.tx), jSteerRate);
+    joy.y = lerp(joy.y, shape(joy.ty), jThrottleRate);
     var x = joy.x, y = joy.y;
     if (keys['arrowleft'] || keys['a']) x -= 1.0;
     if (keys['arrowright'] || keys['d']) x += 1.0;
-    if (keys['arrowup'] || keys['w']) y += 0.9;
-    if (keys['arrowdown'] || keys['s']) y -= 0.9;
+    if (keys['arrowup'] || keys['w']) y += 1.0;
+    if (keys['arrowdown'] || keys['s']) y -= 1.0;
     _inputOut.x = clamp(x, -1, 1);
     _inputOut.y = clamp(y, -1, 1);
     return _inputOut;
@@ -4990,24 +5027,51 @@
           c.braking = false;
           var speedRatioP = clamp(c.speed / TOP_SPEED, 0, 1);
 
-          // 1. Speed-Dependent Smooth Steering (sharp low-speed lock, stable high-speed precision)
-          var maxSteer = lerp(STEER_MAX_LOW, STEER_MAX_HIGH, Math.pow(speedRatioP, 0.70));
+          // 1. Speed-Dependent Smooth Steering (sharp low-speed lock, razor-steady 360 km/h stability)
+          var maxSteer = lerp(STEER_MAX_LOW, STEER_MAX_HIGH, Math.pow(speedRatioP, 0.74));
           c.maxSteer = maxSteer;
           var steerCmd = clamp(input.x, -1, 1);
           var isReturning = Math.abs(steerCmd) < 0.04;
           var isCountering = !isReturning && (steerCmd * c.steerAngle < -0.001);
           var steerRate = isReturning
-            ? lerp(6.5, 11.0, speedRatioP)
-            : lerp(6.8, 4.0, speedRatioP) * (isCountering ? 1.45 : 1.0);
+            ? lerp(6.5, 11.4, speedRatioP)
+            : lerp(6.8, 3.65, speedRatioP) * (isCountering ? 1.45 : 1.0);
           c.steerAngle = lerp(c.steerAngle, steerCmd * maxSteer, 1 - Math.exp(-steerRate * dt));
           if (isReturning && Math.abs(c.steerAngle) < 0.0004) c.steerAngle = 0;
 
           if (state.started) {
             var pStep = dt * 60;
-            var accel = input.y > 0 ? input.y * 0.0118 : 0;
-            var brake = input.y < 0 ? -input.y * 0.028 * diff.playerBrakeMult : 0;
+            var activeGear = c.gear >= 1 ? c.gear : 1;
+            var gearTorque = GEAR_TORQUE[activeGear] || 0.86;
+            var curKmh = c.speed * KMH_PER_SPEED;
+
+            // Instant MGU-K hybrid launch torque (0-55 km/h) + full powerband with zero low-RPM dead-zone
+            var rpmNormP = clamp(((c.rpm || ENGINE_IDLE_RPM) - ENGINE_IDLE_RPM) / (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM), 0, 1);
+            var launchBoost = curKmh < 55 ? (1.0 + 0.14 * (1.0 - curKmh / 55)) : 1.0;
+            var powerBand = (0.98 + 0.08 * Math.sin(rpmNormP * Math.PI * 0.85)) * launchBoost;
+
+            var shiftTorqueMult = 1.0;
+            if (c.shiftCutTimer > 0) {
+              shiftTorqueMult = 0.0; // crisp 85 ms clutch/ignition power interruption during shift
+            } else if (c.shiftRecoverTimer > 0) {
+              var recT = 1.0 - clamp(c.shiftRecoverTimer / SHIFT_RECOVER_TIME, 0, 1);
+              shiftTorqueMult = 0.42 + 0.58 * (recT * recT * (3.0 - 2.0 * recT)); // brisk smooth restore
+            }
+
+            var accel = input.y > 0 ? input.y * 0.00156 * gearTorque * powerBand * shiftTorqueMult : 0;
+            // Aero-assisted progressive braking: high bite at 250-360 km/h, smooth modulation at low speed
+            var brake = input.y < 0 ? -input.y * (0.0175 + 0.0140 * speedRatioP) * diff.playerBrakeMult : 0;
             playerBraking = input.y < -0.2;
             c.braking = input.y < -0.15;
+
+            // Trigger realistic standing-start launch sound (exhaust surge + subtle traction chirp)
+            if (curKmh < 5) c.launchSoundArmed = true;
+            if (c.launchSoundArmed && input.y > 0.55 && curKmh < 24) {
+              c.launchSoundArmed = false;
+              if (window.RaceAudio && window.RaceAudio.playLaunchSurge) {
+                window.RaceAudio.playLaunchSurge();
+              }
+            }
 
             // Surface grip transition (smooth drop across kerb onto grass/gravel)
             var edgeExcess = Math.max(0, Math.abs(c.offset) - OFF_TRACK_EDGE);
@@ -5018,9 +5082,10 @@
             var offGrip = diff.playerOffTrackGrip !== undefined ? diff.playerOffTrackGrip : 0.46;
             var surfaceGrip = lerp(1.0, offGrip, offBlend);
 
-            // Longitudinal acceleration, braking, aerodynamic drag & cornering tire scrub
-            var scrubDrag = (Math.abs(c.slipAngle) * 0.0036 + Math.abs(c.headingOffset) * 0.0014) * speedRatioP;
-            c.speed += (accel - brake - c.speed * 0.0022 - 0.0005 - scrubDrag) * pStep;
+            // Longitudinal acceleration, braking, minimal low-speed rolling resistance & quadratic aero drag
+            var aeroDrag = 0.00006 + c.speed * 0.00022 + c.speed * c.speed * 0.00048;
+            var scrubDrag = (Math.abs(c.slipAngle) * 0.0018 + Math.abs(c.headingOffset) * 0.0007) * speedRatioP;
+            c.speed += (accel - brake - aeroDrag - scrubDrag) * pStep;
             if (playerOffTrack) {
               c.speed -= diff.playerGrassDrag * offBlend * pStep;
             }
@@ -5040,13 +5105,13 @@
             // 3. Lightweight Bicycle-Model Steering, Lateral Grip, Understeer & Oversteer
             var v = c.speed * CAR_SPEED_SCALE;
             var prevLatVel = c.latVel;
-            var pGrip = diff.playerGrip || 1.04;
+            var pGrip = diff.playerGrip || 1.08;
             var pStab = diff.playerStability || 3.4;
-            var pUnder = diff.playerUndersteer !== undefined ? diff.playerUndersteer : 0.62;
-            var pOver = diff.playerOversteer !== undefined ? diff.playerOversteer : 0.52;
+            var pUnder = diff.playerUndersteer !== undefined ? diff.playerUndersteer : 0.58;
+            var pOver = diff.playerOversteer !== undefined ? diff.playerOversteer : 0.48;
 
-            // Downforce increases available tire lateral acceleration with speed^2
-            var baseGripAccel = 28.0 * pGrip * surfaceGrip * (1.0 + 0.45 * speedRatioP * speedRatioP);
+            // High-speed aero downforce grip matched to true CAR_SPEED_SCALE for balanced 360 km/h cornering
+            var baseGripAccel = 32.8 * pGrip * surfaceGrip * (1.0 + 0.62 * speedRatioP * speedRatioP);
 
             // Ideal bicycle-model yaw rate: omega = (v / L) * tan(steerAngle)
             var idealYawRate = v > 0.25 ? (v / CAR_WHEELBASE) * Math.tan(c.steerAngle) : 0;
@@ -5166,52 +5231,77 @@
             c.tyreSlip = 0;
           }
 
-          // 5. Realistic Automatic 8-Speed Gearbox & Live RPM Simulation
+          // 5. Realistic Automatic 10-Speed Gearbox & Close-Ratio RPM Simulation
+          // Gear speed bands: G1 0-40, G2 40-75, G3 75-110, G4 110-145, G5 145-180,
+          //                   G6 180-215, G7 215-250, G8 250-285, G9 285-325, G10 325-360 km/h
+          // Enforces >=1.65s interval between upshifts, 200ms power interruption, 360ms progressive torque recovery
           var thrP = Math.max(0, input.y);
           var brkP = Math.max(0, -input.y);
-          if (c.shiftCooldown > 0) c.shiftCooldown = Math.max(0, c.shiftCooldown - dt);
-          if (c.shiftDipTimer > 0) c.shiftDipTimer = Math.max(0, c.shiftDipTimer - dt);
+          if (c.upshiftTimer > 0) c.upshiftTimer = Math.max(0, c.upshiftTimer - dt);
+          if (c.downshiftCooldown > 0) c.downshiftCooldown = Math.max(0, c.downshiftCooldown - dt);
+          if (c.shiftCutTimer > 0) {
+            c.shiftCutTimer = Math.max(0, c.shiftCutTimer - dt);
+            if (c.shiftCutTimer === 0) c.shiftRecoverTimer = SHIFT_RECOVER_TIME;
+          } else if (c.shiftRecoverTimer > 0) {
+            c.shiftRecoverTimer = Math.max(0, c.shiftRecoverTimer - dt);
+          }
           if (c.revBlipTimer > 0) c.revBlipTimer = Math.max(0, c.revBlipTimer - dt);
 
           if (state.started && !c.finished) {
-            if (c.gear === 0) c.gear = 1;
-            var gearCap = GEAR_MAX_SPEED[c.gear] || TOP_SPEED;
-            var wheelRpm = ENGINE_IDLE_RPM + (c.speed / gearCap) * (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM);
+            if (c.gear === 0) {
+              c.gear = 1;
+              c.upshiftTimer = 0.50; // allow crisp natural Gear 1 launch without restricting G1->G2
+            }
+            var speedKmhNow = c.speed * KMH_PER_SPEED;
+            var wheelRpm = computeGearRpm(c.gear, speedKmhNow);
 
-            // Hysteresis upshift & downshift thresholds synchronized with speed, throttle & braking
-            var upThreshold = 13650 + thrP * 600;
-            var downThreshold = brkP > 0.25 ? 10550 : 9250;
+            // RPM-based upshift & anti-hunting hysteresis downshift thresholds
+            var upRpmThreshold = 14050 + thrP * 320;
+            var entryRpmCur = c.gear >= 2 ? lerp(9200, 11350, (c.gear - 2) / (GEAR_COUNT - 2)) : ENGINE_IDLE_RPM;
+            var downHysteresis = brkP > 0.22 ? 380 : 840;
+            var downRpmThreshold = Math.max(ENGINE_IDLE_RPM + 1100, entryRpmCur - downHysteresis);
 
-            if (c.gear < 8 && wheelRpm >= upThreshold && c.shiftCooldown <= 0 && c.speed > 0.14) {
+            // Upshift: requires natural RPM build, active throttle, and >=1.65s since previous upshift
+            if (c.gear < GEAR_COUNT && wheelRpm >= upRpmThreshold && thrP > 0.12 && c.upshiftTimer <= 0 && speedKmhNow > 32) {
               c.gear++;
-              c.shiftCooldown = 0.14;
-              c.shiftDipTimer = 0.088;
+              c.upshiftTimer = UPSHIFT_MIN_INTERVAL;
+              c.downshiftCooldown = 0.36; // prevent immediate shift-back after upshifting
+              c.shiftCutTimer = SHIFT_CUT_DURATION;
+              c.shiftRecoverTimer = 0;
               c.revBlipTimer = 0;
               if (window.RaceAudio && window.RaceAudio.playGearShift) {
                 window.RaceAudio.playGearShift(true, clamp((c.rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0.2, 1));
               }
-            } else if (c.gear > 1 && wheelRpm <= downThreshold && c.shiftCooldown <= 0) {
+            } else if (c.gear > 1 && wheelRpm <= downRpmThreshold && c.downshiftCooldown <= 0 && c.shiftCutTimer <= 0) {
+              // Responsive sequential downshift during braking, damped during coasting
               c.gear--;
-              c.shiftCooldown = 0.13;
+              c.downshiftCooldown = brkP > 0.22 ? 0.12 : 0.28;
+              c.upshiftTimer = Math.max(c.upshiftTimer, 0.55); // prevent immediate bounce back up
               c.revBlipTimer = 0.13;
-              c.shiftDipTimer = 0;
+              c.shiftCutTimer = 0;
+              c.shiftRecoverTimer = 0;
               if (window.RaceAudio && window.RaceAudio.playGearShift) {
                 window.RaceAudio.playGearShift(false, clamp((c.rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0.2, 1));
               }
             }
 
-            // Recompute target RPM for active gear + upshift drop + downshift throttle blip + launch slip
-            var activeCap = GEAR_MAX_SPEED[c.gear] || TOP_SPEED;
-            var targetRpm = ENGINE_IDLE_RPM + (c.speed / activeCap) * (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM);
-            if (c.gear === 1 && c.speed < 0.12 && thrP > 0.1) {
-              targetRpm += thrP * (1.0 - c.speed / 0.12) * 3200; // launch clutch slip flare
+            // Recompute target RPM for active gear + crisp upshift RPM drop + downshift rev-match blip
+            var targetRpm = computeGearRpm(c.gear, speedKmhNow);
+            if (c.gear === 1 && speedKmhNow < 20 && thrP > 0.1) {
+              targetRpm += thrP * (1.0 - speedKmhNow / 20) * 2600; // launch clutch slip flare
             }
             if (c.offTrack && thrP > 0.35) targetRpm += 650 * thrP;
-            if (c.shiftDipTimer > 0) targetRpm -= 950 * (c.shiftDipTimer / 0.088);
-            if (c.revBlipTimer > 0) targetRpm += 1750 * Math.sin((c.revBlipTimer / 0.13) * Math.PI);
+            if (c.shiftCutTimer > 0) {
+              // Noticeable RPM drop during the 100 ms shift cut as engine speed drops to the next gear ratio
+              var cutFrac = c.shiftCutTimer / SHIFT_CUT_DURATION;
+              targetRpm -= 850 * Math.sin(cutFrac * Math.PI);
+            }
+            if (c.revBlipTimer > 0) {
+              targetRpm += 1750 * Math.sin((c.revBlipTimer / 0.13) * Math.PI);
+            }
             targetRpm = clamp(targetRpm, ENGINE_IDLE_RPM, ENGINE_MAX_RPM);
 
-            var rpmRate = c.revBlipTimer > 0 ? 28.0 : (c.shiftDipTimer > 0 ? 22.0 : (thrP > 0.1 ? 15.0 : 9.5));
+            var rpmRate = c.revBlipTimer > 0 ? 28.0 : (c.shiftCutTimer > 0 ? 22.0 : (c.gear <= 2 && thrP > 0.1 ? 22.0 : (thrP > 0.1 ? 15.0 : 9.0)));
             c.rpm = lerp(c.rpm || ENGINE_IDLE_RPM, targetRpm, 1 - Math.exp(-rpmRate * dt));
 
             // Combined tyre slip intensity for realistic cornering & heavy-braking tyre squeal
@@ -5223,13 +5313,17 @@
           } else {
             // Grid Neutral idle with interactive countdown revving
             c.gear = 0;
+            c.upshiftTimer = 0;
+            c.downshiftCooldown = 0;
+            c.shiftCutTimer = 0;
+            c.shiftRecoverTimer = 0;
             var gridTargetRpm = state.countingDown ? (ENGINE_IDLE_RPM + thrP * 7600) : ENGINE_IDLE_RPM;
             c.rpm = lerp(c.rpm || ENGINE_IDLE_RPM, gridTargetRpm, 1 - Math.exp(-10.0 * dt));
             c.tyreSlip = 0;
           }
         } else {
           updateAICar(c, diff, dt);
-          c.u += (c.speed * dt * 60) / trackLength * 60 * 0.016;
+          c.u += (c.speed * CAR_SPEED_SCALE * dt) / trackLength;
         }
 
         if (c.u >= 1) {
@@ -5791,7 +5885,7 @@
         if (!player) return null;
         return {
           speed: +player.speed.toFixed(4),
-          speedKmh: Math.round(player.speed * 3.6 * 102),
+          speedKmh: Math.min(MAX_KMH, Math.round(player.speed * KMH_PER_SPEED)),
           gear: player.gear || 0,
           rpm: Math.round(player.rpm || ENGINE_IDLE_RPM),
           tyreSlip: +(player.tyreSlip || 0).toFixed(3),
