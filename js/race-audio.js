@@ -1,25 +1,28 @@
 /* ============================================================================
-   js/race-audio.js — Procedural Web Audio Engine for F1 Grand Prix
-   Zero external audio files. Generates:
-   - Continuous 128-step (8-bar A/B) lookahead procedural motorsport soundtrack
-     (electronic percussion, driving racing bass, cinematic pads, pulse arp)
-     playing seamlessly across every screen with automatic gameplay ducking
-   - Automatic browser autoplay attempt + single-gesture unlock fallback
-   - Realistic speed-dependent F1 V6 engine (multi-harmonic + turbo whine)
-   - Gear-shift bark / ignition cut sound
-   - Tyre screech on heavy cornering / braking
-   - Gravel / grass rumble when off-track
-   - Wind rush at high speed
-   - Car-to-car / barrier collision thud
-   - Spectator crowd cheering (3-band stadium roar synced to race excitement)
-   - Racing-themed UI SFX: hover, click, start-race rev, track select,
-     car select, back transition, starting lights, and checkered-flag fanfare
-   - Independent Music, Engine, Environment/SFX volume buses + Master Mute
+   js/race-audio.js — Realistic Formula 1 Web Audio Engine for F1 Grand Prix
+   Architecture:
+   - Hybrid Sample-Loop + Real-Time Acoustic DSP Engine using royalty-free
+     seamless PCM WAV loops (assets/audio/*.wav) with instant in-memory
+     procedural PCM fallback for offline / file:// compatibility
+   - 4-layer crossfaded F1 V6-Hybrid engine (idle, mid-load, high-RPM scream,
+     off-throttle overrun/decel) + MGU-H turbo whine + dynamic exhaust formant
+     filtering + soft waveshaper saturation
+   - Synchronized 8-speed automatic gear shifting (upshift ignition cut + bark,
+     downshift rev-match throttle blip + exhaust crackle)
+   - Deceleration exhaust pops/crackles, slip-driven tyre squeal, speed/surface
+     asphalt & off-track gravel road noise, quadratic high-speed wind rush,
+     and realistic engine startup & shutdown sequences
+   - 3-voice pooled spatialized AI opponent engine audio with inverse-distance
+     attenuation, air-absorption filtering, StereoPannerNode panning & Doppler
+   - Master DynamicsCompressorNode limiter to prevent clipping & distortion
+   - Continuous 128-step (8-bar A/B) motorsport soundtrack with gameplay ducking,
+     3-band stadium crowd cheering, racing UI SFX, and clean full shutdown
    ============================================================================ */
 (function () {
   'use strict';
 
   var ctx = null;
+  var masterLimiter = null;
   var masterGain = null;
   var musicBus = null;
   var engineBus = null;
@@ -34,18 +37,50 @@
   var volEngine = 0.75;
   var volEnv = 0.75;
 
-  // Continuous engine & environment nodes
-  var engOsc1 = null;
-  var engOsc2 = null;
-  var engOsc3 = null;
-  var engFilter = null;
-  var engGain = null;
+  // Royalty-free seamless WAV audio assets (generated cleanly in assets/audio/)
+  var AUDIO_ASSETS = {
+    idle:    'assets/audio/f1_idle.wav?v=1',
+    mid:     'assets/audio/f1_mid_load.wav?v=1',
+    high:    'assets/audio/f1_high_rpm.wav?v=1',
+    decel:   'assets/audio/f1_decel.wav?v=1',
+    tyre:    'assets/audio/tyre_squeal.wav?v=1',
+    asphalt: 'assets/audio/road_asphalt.wav?v=1',
+    gravel:  'assets/audio/road_gravel.wav?v=1',
+    wind:    'assets/audio/wind_rush.wav?v=1'
+  };
+  var ASSET_KEYS = ['idle', 'mid', 'high', 'decel', 'tyre', 'asphalt', 'gravel', 'wind'];
+  var decodedBuffers = {};
+  var fallbackBuffers = {};
+  var assetsLoading = false;
+  var loadedAssetCount = 0;
+  var preloadPromise = null;
 
+  // Multi-layer player F1 engine nodes
+  var engMasterGain = null;
+  var engBodyFilter = null;
+  var engFormantFilter = null;
+  var engDrive = null;
+  var engLayers = {}; // { idle, mid, high, decel }: { src, gain, baseRpm }
+  var turboOsc = null;
+  var turboGain = null;
+
+  // Continuous surface, tyre, aero wind, and crowd ambience nodes
+  var windSrc = null;
   var windGain = null;
   var windFilter = null;
+
+  var screechSrc = null;
   var screechGain = null;
   var screechFilter = null;
+
+  var asphaltSrc = null;
+  var asphaltGain = null;
+  var asphaltFilter = null;
+
+  var gravelSrc = null;
   var gravelGain = null;
+  var gravelFilter = null;
+
   var crowdGain = null;
   var crowdMidGain = null;
   var crowdHighGain = null;
@@ -54,6 +89,18 @@
   var crowdHighFilter = null;
   var crowdTarget = 0;
   var crowdBoost = 0;
+
+  // 3-voice pooled spatialized AI opponent engine audio (Stereo + Doppler + Distance)
+  var MAX_AI_VOICES = 3;
+  var aiVoices = [];
+  var activeAIVoiceCount = 0;
+
+  // Live telemetry state for exhaust pops & diagnostics
+  var lastRpm = 4200;
+  var lastGear = 0;
+  var lastThrottle = 0;
+  var lastPopTime = 0;
+  var shiftCutUntil = 0;
 
   // Continuous lookahead music sequencer state (single centralized controller)
   var musicGain = null;
@@ -76,43 +123,32 @@
   var LOOKAHEAD_MS = 35;
 
   // 4-bar cinematic motorsport progression in D minor: Dm -> Bb -> C -> Am/A
-  // Repeated over 8 bars (128 steps) with B-section melody lift on bars 5-8
   var BAR_BASS_ROOTS = [
-    73.42,  // Bar 0: D2
-    58.27,  // Bar 1: Bb1
-    65.41,  // Bar 2: C2
-    55.00,  // Bar 3: A1
-    73.42,  // Bar 4: D2
-    58.27,  // Bar 5: Bb1
-    65.41,  // Bar 6: C2
-    61.74   // Bar 7: B1/A1 turnaround tension (uses A1 on steps 8-15)
+    73.42, 58.27, 65.41, 55.00,
+    73.42, 58.27, 65.41, 61.74
   ];
 
-  // Warm triad frequencies (Hz) for cinematic pad swells on each bar
   var BAR_CHORDS = [
-    [146.83, 220.00, 349.23], // Dm  (D3, A3, F4)
-    [116.54, 174.61, 293.66], // Bb  (Bb2, F3, D4)
-    [130.81, 196.00, 329.63], // C   (C3, G3, E4)
-    [110.00, 164.81, 261.63], // Am  (A2, E3, C4)
-    [146.83, 220.00, 349.23], // Dm
-    [116.54, 174.61, 293.66], // Bb
-    [130.81, 196.00, 329.63], // C
-    [110.00, 164.81, 329.63]  // Asus/A5 cinematic lift
+    [146.83, 220.00, 349.23],
+    [116.54, 174.61, 293.66],
+    [130.81, 196.00, 329.63],
+    [110.00, 164.81, 261.63],
+    [146.83, 220.00, 349.23],
+    [116.54, 174.61, 293.66],
+    [130.81, 196.00, 329.63],
+    [110.00, 164.81, 329.63]
   ];
 
-  // 16th-note driving bass octave/accent pattern per bar (0=rest, 1=root, 2=octave, 3=fifth)
   var BASS_PATTERN = [1, 0, 1, 1, 2, 0, 1, 0, 1, 1, 2, 0, 1, 0, 3, 1];
-
-  // 16th-note pulse arp chord-tone indices (0..2 into BAR_CHORDS, -1=rest)
-  var ARP_PATTERN = [0, 2, 1, 2, 0, 2, 1, -1, 0, 2, 1, 2, 2, 1, 0, -1];
-
-  // Cinematic B-section lead motif (bars 4-7, 16 steps each, 0 = rest, Hz)
+  var ARP_PATTERN  = [0, 2, 1, 2, 0, 2, 1, -1, 0, 2, 1, 2, 2, 1, 0, -1];
   var LEAD_BARS = [
     [587.33, 0, 0, 659.25, 0, 0, 698.46, 0, 659.25, 0, 587.33, 0, 523.25, 0, 0, 0],
     [587.33, 0, 0, 523.25, 0, 0, 466.16, 0, 0, 0, 523.25, 0, 587.33, 0, 0, 0],
     [659.25, 0, 0, 698.46, 0, 0, 783.99, 0, 698.46, 0, 659.25, 0, 587.33, 0, 0, 0],
     [659.25, 0, 0, 0, 587.33, 0, 523.25, 0, 440.00, 0, 0, 0, 523.25, 0, 587.33, 0]
   ];
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
   function createNoiseBuffer(audioCtx, seconds) {
     var len = Math.floor(audioCtx.sampleRate * seconds);
@@ -124,11 +160,149 @@
     return buf;
   }
 
+  // Soft asymmetric exhaust overdrive curve for warm analog saturation (zero harsh clipping)
+  function makeExhaustCurve(amount) {
+    var n = 256;
+    var curve = new Float32Array(n);
+    var k = amount || 1.6;
+    for (var i = 0; i < n; i++) {
+      var x = (i * 2) / (n - 1) - 1;
+      curve[i] = Math.tanh((x + 0.06) * k) - Math.tanh(0.06 * k);
+    }
+    return curve;
+  }
+
+  // Fast, periodic in-memory PCM fallback loop generator (used immediately until WAV assets finish decoding, or offline on file://)
+  function buildFallbackEngineBuffer(audioCtx, baseRpm, load) {
+    var sr = Math.min(24000, audioCtx.sampleRate);
+    var fCrank = baseRpm / 60;
+    var cycles = Math.max(8, Math.round(fCrank * 0.6));
+    if (cycles % 2 !== 0) cycles++;
+    var len = Math.max(256, Math.round((cycles / fCrank) * sr));
+    var buf = audioCtx.createBuffer(1, len, sr);
+    var d = buf.getChannelData(0);
+    var orders = [
+      [1.5, 0.30], [3.0, 1.00], [4.5, 0.34], [6.0, 0.72 + 0.16 * load],
+      [9.0, 0.48 + 0.22 * load], [12.0, 0.28 + 0.24 * load], [15.0, 0.14 + 0.16 * load]
+    ];
+    for (var i = 0; i < len; i++) {
+      var u = i / len;
+      var ph = 2 * Math.PI * cycles * u;
+      var s = 0;
+      for (var h = 0; h < orders.length; h++) {
+        s += orders[h][1] * Math.sin(orders[h][0] * ph + h * 1.1);
+      }
+      d[i] = Math.tanh(s * (1.2 + load * 0.9)) * 0.72;
+    }
+    return buf;
+  }
+
+  function buildFallbackBuffers(audioCtx) {
+    fallbackBuffers.idle    = buildFallbackEngineBuffer(audioCtx, 4200, 0.25);
+    fallbackBuffers.mid     = buildFallbackEngineBuffer(audioCtx, 8800, 0.85);
+    fallbackBuffers.high    = buildFallbackEngineBuffer(audioCtx, 13600, 1.00);
+    fallbackBuffers.decel   = buildFallbackEngineBuffer(audioCtx, 9600, 0.10);
+    fallbackBuffers.tyre    = noiseBuffer;
+    fallbackBuffers.asphalt = noiseBuffer;
+    fallbackBuffers.gravel  = noiseBuffer;
+    fallbackBuffers.wind    = noiseBuffer;
+  }
+
+  function getLoopBuffer(key) {
+    return decodedBuffers[key] || fallbackBuffers[key] || noiseBuffer;
+  }
+
+  function startLoopSource(buffer, destNode, initialRate) {
+    var src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    if (initialRate) src.playbackRate.value = initialRate;
+    src.connect(destNode);
+    src.start(0, Math.random() * Math.max(0.05, (buffer.duration || 0.5) * 0.6));
+    return src;
+  }
+
+  // Hot-swap a running loop source cleanly once its decoded WAV Asset arrives
+  function swapLoopSource(holder, key, destNode) {
+    if (!ctx || !decodedBuffers[key] || !destNode) return;
+    try {
+      var rate = holder.src ? holder.src.playbackRate.value : 1.0;
+      var oldSrc = holder.src;
+      holder.src = startLoopSource(decodedBuffers[key], destNode, rate);
+      if (oldSrc) {
+        try { oldSrc.stop(); oldSrc.disconnect(); } catch (e) { /* ignore */ }
+      }
+    } catch (e) { /* keep existing loop */ }
+  }
+
+  function applyDecodedAsset(key) {
+    if (!initialized || !ctx) return;
+    if (engLayers[key]) {
+      swapLoopSource(engLayers[key], key, engLayers[key].gain);
+    }
+    if (key === 'tyre' && screechFilter) {
+      var hTyre = { src: screechSrc };
+      swapLoopSource(hTyre, 'tyre', screechFilter);
+      screechSrc = hTyre.src;
+    } else if (key === 'asphalt' && asphaltFilter) {
+      var hAsp = { src: asphaltSrc };
+      swapLoopSource(hAsp, 'asphalt', asphaltFilter);
+      asphaltSrc = hAsp.src;
+    } else if (key === 'gravel' && gravelFilter) {
+      var hGrv = { src: gravelSrc };
+      swapLoopSource(hGrv, 'gravel', gravelFilter);
+      gravelSrc = hGrv.src;
+    } else if (key === 'wind' && windFilter) {
+      var hWnd = { src: windSrc };
+      swapLoopSource(hWnd, 'wind', windFilter);
+      windSrc = hWnd.src;
+    } else if (key === 'mid' && aiVoices.length) {
+      for (var i = 0; i < aiVoices.length; i++) {
+        swapLoopSource(aiVoices[i], 'mid', aiVoices[i].filter);
+      }
+    }
+  }
+
+  function loadAudioAssets() {
+    if (!ctx || assetsLoading) return preloadPromise || Promise.resolve(loadedAssetCount);
+    if (typeof fetch !== 'function') return Promise.resolve(0);
+    assetsLoading = true;
+    var tasks = ASSET_KEYS.map(function (key) {
+      if (decodedBuffers[key]) return Promise.resolve(true);
+      var url = AUDIO_ASSETS[key];
+      return fetch(url).then(function (resp) {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.arrayBuffer();
+      }).then(function (arrBuf) {
+        if (!ctx) return false;
+        return ctx.decodeAudioData(arrBuf);
+      }).then(function (audioBuf) {
+        if (!audioBuf) return false;
+        decodedBuffers[key] = audioBuf;
+        loadedAssetCount++;
+        applyDecodedAsset(key);
+        return true;
+      }).catch(function () {
+        // Offline / file:// gracefully continues on seamless in-memory fallback buffers
+        return false;
+      });
+    });
+    preloadPromise = Promise.all(tasks).then(function () {
+      return loadedAssetCount;
+    });
+    return preloadPromise;
+  }
+
+  function preloadAssets() {
+    if (!ensureInit()) return Promise.resolve(0);
+    return loadAudioAssets();
+  }
+
   function applyBusVolumes(immediate) {
     if (!ctx) return;
     var now = ctx.currentTime;
     var tc = immediate ? 0.01 : 0.04;
-    if (masterGain) masterGain.gain.setTargetAtTime(muted ? 0 : 0.74, now, tc);
+    if (masterGain) masterGain.gain.setTargetAtTime(muted ? 0 : 0.82, now, tc);
     if (musicBus) musicBus.gain.setTargetAtTime(musicEnabled ? volMusic : 0, now, tc);
     if (engineBus) engineBus.gain.setTargetAtTime(volEngine, now, tc);
     if (envBus) envBus.gain.setTargetAtTime(volEnv, now, tc);
@@ -136,7 +310,7 @@
 
   function targetMusicLevel() {
     if (!musicEnabled) return 0;
-    return musicContext === 'race' ? 0.145 : 0.28;
+    return musicContext === 'race' ? 0.135 : 0.27;
   }
 
   function applyMusicDucking(immediate) {
@@ -157,89 +331,162 @@
       return false;
     }
 
+    // Master Limiter -> Master Gain -> Destination (prevents distortion & clipping across overlapping voices)
+    masterLimiter = ctx.createDynamicsCompressor();
+    masterLimiter.threshold.value = -8;
+    masterLimiter.knee.value = 14;
+    masterLimiter.ratio.value = 6;
+    masterLimiter.attack.value = 0.004;
+    masterLimiter.release.value = 0.14;
+
     masterGain = ctx.createGain();
-    masterGain.gain.value = muted ? 0 : 0.74;
+    masterGain.gain.value = muted ? 0 : 0.82;
+    masterLimiter.connect(masterGain);
     masterGain.connect(ctx.destination);
 
     musicBus = ctx.createGain();
     musicBus.gain.value = musicEnabled ? volMusic : 0;
-    musicBus.connect(masterGain);
+    musicBus.connect(masterLimiter);
 
     engineBus = ctx.createGain();
     engineBus.gain.value = volEngine;
-    engineBus.connect(masterGain);
+    engineBus.connect(masterLimiter);
 
     envBus = ctx.createGain();
     envBus.gain.value = volEnv;
-    envBus.connect(masterGain);
+    envBus.connect(masterLimiter);
 
-    // ---- F1 Multi-Harmonic Engine ----
-    engFilter = ctx.createBiquadFilter();
-    engFilter.type = 'lowpass';
-    engFilter.frequency.value = 380;
-    engFilter.Q.value = 3.2;
-
-    engGain = ctx.createGain();
-    engGain.gain.value = 0.0001;
-
-    engOsc1 = ctx.createOscillator();
-    engOsc1.type = 'sawtooth';
-    engOsc1.frequency.value = 82;
-
-    engOsc2 = ctx.createOscillator();
-    engOsc2.type = 'triangle';
-    engOsc2.frequency.value = 164;
-
-    engOsc3 = ctx.createOscillator();
-    engOsc3.type = 'sine';
-    engOsc3.frequency.value = 328;
-
-    var osc2Gain = ctx.createGain(); osc2Gain.gain.value = 0.45;
-    var osc3Gain = ctx.createGain(); osc3Gain.gain.value = 0.16;
-
-    engOsc1.connect(engFilter);
-    engOsc2.connect(osc2Gain); osc2Gain.connect(engFilter);
-    engOsc3.connect(osc3Gain); osc3Gain.connect(engFilter);
-    engFilter.connect(engGain);
-    engGain.connect(engineBus);
-
-    engOsc1.start();
-    engOsc2.start();
-    engOsc3.start();
-
-    // Shared white noise buffer for wind, screech, gravel, crowd, and percussion
+    // Shared white noise buffer + immediate seamless in-memory fallback buffers
     noiseBuffer = createNoiseBuffer(ctx, 2.0);
+    buildFallbackBuffers(ctx);
 
-    // ---- Wind Rush ----
-    var windSrc = ctx.createBufferSource();
-    windSrc.buffer = noiseBuffer; windSrc.loop = true;
+    // ---- 1. Realistic 4-Layer Crossfaded F1 Engine + Exhaust Chain ----
+    engBodyFilter = ctx.createBiquadFilter();
+    engBodyFilter.type = 'lowpass';
+    engBodyFilter.frequency.value = 1400;
+    engBodyFilter.Q.value = 1.1;
+
+    engFormantFilter = ctx.createBiquadFilter();
+    engFormantFilter.type = 'peaking';
+    engFormantFilter.frequency.value = 920;
+    engFormantFilter.Q.value = 1.6;
+    engFormantFilter.gain.value = 4.2;
+
+    engDrive = ctx.createWaveShaper();
+    engDrive.curve = makeExhaustCurve(1.45);
+    engDrive.oversample = '2x';
+
+    engMasterGain = ctx.createGain();
+    engMasterGain.gain.value = 0.0001;
+
+    engBodyFilter.connect(engFormantFilter);
+    engFormantFilter.connect(engDrive);
+    engDrive.connect(engMasterGain);
+    engMasterGain.connect(engineBus);
+
+    var layerSpecs = [
+      { key: 'idle',  baseRpm: 4200 },
+      { key: 'mid',   baseRpm: 8800 },
+      { key: 'high',  baseRpm: 13600 },
+      { key: 'decel', baseRpm: 9600 }
+    ];
+    for (var l = 0; l < layerSpecs.length; l++) {
+      var spec = layerSpecs[l];
+      var lg = ctx.createGain();
+      lg.gain.value = 0.0001;
+      lg.connect(engBodyFilter);
+      var lsrc = startLoopSource(getLoopBuffer(spec.key), lg, 1.0);
+      engLayers[spec.key] = { src: lsrc, gain: lg, baseRpm: spec.baseRpm };
+    }
+
+    // Subtle MGU-H / Turbocharger whine layer
+    turboOsc = ctx.createOscillator();
+    turboOsc.type = 'sine';
+    turboOsc.frequency.value = 2100;
+    turboGain = ctx.createGain();
+    turboGain.gain.value = 0.0001;
+    turboOsc.connect(turboGain);
+    turboGain.connect(engMasterGain);
+    turboOsc.start();
+
+    // ---- 2. High-Speed Aerodynamic Wind Rush ----
     windFilter = ctx.createBiquadFilter();
-    windFilter.type = 'bandpass'; windFilter.frequency.value = 520; windFilter.Q.value = 0.7;
-    windGain = ctx.createGain(); windGain.gain.value = 0.0001;
-    windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(envBus);
-    windSrc.start();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 580;
+    windFilter.Q.value = 0.65;
+    windGain = ctx.createGain();
+    windGain.gain.value = 0.0001;
+    windFilter.connect(windGain);
+    windGain.connect(envBus);
+    windSrc = startLoopSource(getLoopBuffer('wind'), windFilter, 1.0);
 
-    // ---- Tyre Screech ----
-    var screechSrc = ctx.createBufferSource();
-    screechSrc.buffer = noiseBuffer; screechSrc.loop = true;
+    // ---- 3. Slip-Driven Tyre Squeal (Sharp Turns & Heavy Braking) ----
     screechFilter = ctx.createBiquadFilter();
-    screechFilter.type = 'bandpass'; screechFilter.frequency.value = 1850; screechFilter.Q.value = 7.0;
-    screechGain = ctx.createGain(); screechGain.gain.value = 0.0001;
-    screechSrc.connect(screechFilter); screechFilter.connect(screechGain); screechGain.connect(envBus);
-    screechSrc.start();
+    screechFilter.type = 'bandpass';
+    screechFilter.frequency.value = 1780;
+    screechFilter.Q.value = 3.2;
+    screechGain = ctx.createGain();
+    screechGain.gain.value = 0.0001;
+    screechFilter.connect(screechGain);
+    screechGain.connect(envBus);
+    screechSrc = startLoopSource(getLoopBuffer('tyre'), screechFilter, 1.0);
 
-    // ---- Gravel / Grass Off-track Rumble ----
-    var gravelSrc = ctx.createBufferSource();
-    gravelSrc.buffer = noiseBuffer; gravelSrc.loop = true;
-    var gravelFilter = ctx.createBiquadFilter();
-    gravelFilter.type = 'lowpass'; gravelFilter.frequency.value = 260;
-    gravelGain = ctx.createGain(); gravelGain.gain.value = 0.0001;
-    gravelSrc.connect(gravelFilter); gravelFilter.connect(gravelGain); gravelGain.connect(envBus);
-    gravelSrc.start();
+    // ---- 4. Speed & Surface Road Noise (Asphalt Tarmac + Off-Track Gravel) ----
+    asphaltFilter = ctx.createBiquadFilter();
+    asphaltFilter.type = 'lowpass';
+    asphaltFilter.frequency.value = 540;
+    asphaltFilter.Q.value = 0.7;
+    asphaltGain = ctx.createGain();
+    asphaltGain.gain.value = 0.0001;
+    asphaltFilter.connect(asphaltGain);
+    asphaltGain.connect(envBus);
+    asphaltSrc = startLoopSource(getLoopBuffer('asphalt'), asphaltFilter, 1.0);
 
-    // ---- Stadium Crowd Ambience & Layered Cheering Roar ----
+    gravelFilter = ctx.createBiquadFilter();
+    gravelFilter.type = 'lowpass';
+    gravelFilter.frequency.value = 1400;
+    gravelFilter.Q.value = 0.8;
+    gravelGain = ctx.createGain();
+    gravelGain.gain.value = 0.0001;
+    gravelFilter.connect(gravelGain);
+    gravelGain.connect(envBus);
+    gravelSrc = startLoopSource(getLoopBuffer('gravel'), gravelFilter, 1.0);
+
+    // ---- 5. 3-Voice Pooled Spatialized AI Opponent Engines (Stereo + Doppler) ----
+    var aiDetunes = [0.955, 1.015, 1.065];
+    for (var a = 0; a < MAX_AI_VOICES; a++) {
+      var aiFlt = ctx.createBiquadFilter();
+      aiFlt.type = 'lowpass';
+      aiFlt.frequency.value = 1600;
+      aiFlt.Q.value = 1.0;
+
+      var aiG = ctx.createGain();
+      aiG.gain.value = 0.0001;
+
+      var aiPan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      aiFlt.connect(aiG);
+      if (aiPan) {
+        aiPan.pan.value = 0;
+        aiG.connect(aiPan);
+        aiPan.connect(engineBus);
+      } else {
+        aiG.connect(engineBus);
+      }
+
+      var aiSrc = startLoopSource(getLoopBuffer('mid'), aiFlt, aiDetunes[a]);
+      aiVoices.push({
+        src: aiSrc,
+        filter: aiFlt,
+        gain: aiG,
+        panner: aiPan,
+        timbreOffset: aiDetunes[a]
+      });
+    }
+
+    // ---- 6. Stadium Crowd Ambience & Layered Cheering Roar ----
     var crowdSrc = ctx.createBufferSource();
-    crowdSrc.buffer = noiseBuffer; crowdSrc.loop = true;
+    crowdSrc.buffer = noiseBuffer;
+    crowdSrc.loop = true;
 
     crowdFilter = ctx.createBiquadFilter();
     crowdFilter.type = 'bandpass'; crowdFilter.frequency.value = 540; crowdFilter.Q.value = 0.8;
@@ -257,7 +504,7 @@
     crowdSrc.connect(crowdHighFilter); crowdHighFilter.connect(crowdHighGain); crowdHighGain.connect(envBus);
     crowdSrc.start();
 
-    // ---- Continuous Background Music Bus & Warm Tone Shaper ----
+    // ---- 7. Continuous Background Music Bus & Warm Tone Shaper ----
     musicTone = ctx.createBiquadFilter();
     musicTone.type = 'lowpass';
     musicTone.frequency.value = 5400;
@@ -270,6 +517,7 @@
 
     initialized = true;
     applyBusVolumes(true);
+    loadAudioAssets();
     return true;
   }
 
@@ -424,43 +672,30 @@
     var bar = Math.floor(stepIdx / 16) % 8;
     var s = stepIdx % 16;
 
-    // 1. Cinematic pad chord on beat 1 of each bar (seamless sustain across bars)
-    if (s === 0) {
-      schedulePadChord(time, BAR_CHORDS[bar]);
-    }
-
-    // 2. Electronic motorsport percussion
+    if (s === 0) schedulePadChord(time, BAR_CHORDS[bar]);
     if (s === 0 || s === 4 || s === 8 || s === 12 || (bar % 4 === 3 && s === 14)) {
       scheduleKick(time, s === 0 || s === 8);
     }
-    if (s === 4 || s === 12) {
-      scheduleSnare(time);
-    }
-    if (s % 2 === 0) {
-      scheduleHat(time, s === 2 || s === 10);
-    } else if (s === 7 || s === 15) {
-      scheduleHat(time, false);
-    }
+    if (s === 4 || s === 12) scheduleSnare(time);
+    if (s % 2 === 0) scheduleHat(time, s === 2 || s === 10);
+    else if (s === 7 || s === 15) scheduleHat(time, false);
 
-    // 3. Driving racing synth bass
     var bPat = BASS_PATTERN[s];
     if (bPat > 0) {
       var root = BAR_BASS_ROOTS[bar];
-      if (bar === 7 && s >= 8) root = 55.00; // resolve back through A1 -> D2
+      if (bar === 7 && s >= 8) root = 55.00;
       var bFreq = root;
       if (bPat === 2) bFreq = root * 2.0;
-      else if (bPat === 3) bFreq = root * 1.498; // fifth
+      else if (bPat === 3) bFreq = root * 1.498;
       scheduleBass(time, bFreq, s === 0 || s === 8);
     }
 
-    // 4. Shimmering 16th-note pulse arp
     var arpIdx = ARP_PATTERN[s];
     if (arpIdx >= 0) {
       var chord = BAR_CHORDS[bar];
       scheduleArp(time, chord[arpIdx] * 2.0, bar >= 4);
     }
 
-    // 5. Uplifting cinematic lead motif on bars 4-7 (B-section)
     if (bar >= 4) {
       var leadFreq = LEAD_BARS[bar - 4][s];
       if (leadFreq > 0) scheduleLead(time, leadFreq);
@@ -469,7 +704,6 @@
 
   function musicSchedulerTick() {
     if (!ctx || !musicRunning || !musicEnabled || ctx.state !== 'running') return;
-    // Recover cleanly if tab was hidden/throttled without stacking missed notes
     if (nextNoteTime < ctx.currentTime - 0.25) {
       nextNoteTime = ctx.currentTime + 0.04;
     }
@@ -481,7 +715,6 @@
   }
 
   function startMusic() {
-    // Strictly idempotent: never restart or reset phase when switching screens!
     if (!musicEnabled || !ctx) return;
     if (musicRunning && musicTimer) return;
     musicRunning = true;
@@ -519,7 +752,6 @@
     return ctx.state === 'running';
   }
 
-  // Attempts immediate playback on load; returns true if running or false if blocked by browser autoplay policy
   function tryAutoplay() {
     if (!ensureInit()) return false;
     if (ctx.state === 'running') {
@@ -547,71 +779,267 @@
   }
 
   function setCrowdLevel(level) {
-    crowdTarget = Math.max(0, Math.min(1, Number(level) || 0));
+    crowdTarget = clamp(Number(level) || 0, 0, 1);
   }
 
   function triggerCrowdCheer(intensity) {
     if (!initialized || muted) return;
-    var boost = Math.max(0.25, Math.min(1.0, Number(intensity) || 0.7));
+    var boost = clamp(Number(intensity) || 0.7, 0.25, 1.0);
     if (boost > crowdBoost) crowdBoost = boost;
   }
 
-  function update(speedRatio, isBraking, isOffTrack, raceActive, inRaceView, throttle) {
+  // ---------- Exhaust Pops / Overrun Crackles ----------
+  function playExhaustPop(intensity) {
+    if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+    if (now - lastPopTime < 0.14) return;
+    lastPopTime = now;
+
+    var s = clamp(intensity || 0.7, 0.25, 1.0);
+    var taps = s > 0.65 ? (Math.random() < 0.55 ? 2 : 3) : 1;
+
+    for (var i = 0; i < taps; i++) {
+      var t = now + i * (0.048 + Math.random() * 0.055);
+      var amp = s * (i === 0 ? 1.0 : (0.72 - i * 0.15));
+
+      // Low-mid exhaust pressure thump
+      var thump = ctx.createOscillator();
+      var tg = ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(175 + Math.random() * 65, t);
+      thump.frequency.exponentialRampToValueAtTime(52, t + 0.042);
+      tg.gain.setValueAtTime(0.001, t);
+      tg.gain.linearRampToValueAtTime(0.24 * amp, t + 0.003);
+      tg.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      thump.connect(tg);
+      tg.connect(engineBus);
+      thump.start(t);
+      thump.stop(t + 0.062);
+
+      // Sharp exhaust crackle burst
+      if (noiseBuffer) {
+        var n = ctx.createBufferSource();
+        n.buffer = noiseBuffer;
+        var bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1150 + Math.random() * 950, t);
+        bp.Q.value = 1.8;
+        var ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.001, t);
+        ng.gain.linearRampToValueAtTime(0.22 * amp, t + 0.002);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
+        n.connect(bp); bp.connect(ng); ng.connect(engineBus);
+        n.start(t, Math.random() * 1.2, 0.048);
+      }
+    }
+  }
+
+  // ---------- Spatialized AI Opponent Audio (Distance + Stereo Pan + Doppler) ----------
+  function silenceAIVoices(now) {
+    activeAIVoiceCount = 0;
+    for (var i = 0; i < aiVoices.length; i++) {
+      aiVoices[i].gain.gain.setTargetAtTime(0.0001, now, 0.06);
+    }
+  }
+
+  function updateAIOpponents(opponents) {
     if (!initialized || !ctx || ctx.state !== 'running') return;
     var now = ctx.currentTime;
-    var sr = Math.max(0, Math.min(1.25, speedRatio || 0));
-    var thr = Math.max(0, Math.min(1, throttle || 0));
+    if (!opponents || !opponents.length) {
+      silenceAIVoices(now);
+      return;
+    }
+
+    var count = Math.min(MAX_AI_VOICES, opponents.length);
+    activeAIVoiceCount = count;
+
+    for (var i = 0; i < MAX_AI_VOICES; i++) {
+      var voice = aiVoices[i];
+      if (i >= count) {
+        voice.gain.gain.setTargetAtTime(0.0001, now, 0.06);
+        continue;
+      }
+      var opp = opponents[i];
+      var dist = Math.max(2.5, opp.dist || 120);
+      var sr = clamp(opp.speedRatio || 0, 0, 1.1);
+      var doppler = clamp(opp.doppler || 1.0, 0.72, 1.38);
+      var pan = clamp(opp.pan || 0, -0.92, 0.92);
+
+      // Estimate AI engine RPM curve (7,000..14,200 RPM based on speed + gear cycling)
+      var aiGearFrac = (sr * 7.2) % 1;
+      var aiRpm = 4400 + sr * 8400 + aiGearFrac * 1800;
+      var rate = clamp((aiRpm / 8800) * doppler * voice.timbreOffset, 0.45, 2.25);
+
+      // Inverse-distance rolloff + air absorption lowpass filter
+      var distAtten = 1.0 / (1.0 + Math.pow(dist / 15.0, 1.65));
+      var targetGain = clamp(distAtten * (0.16 + sr * 0.24), 0.0001, 0.34);
+      var cutoff = clamp(4200 * distAtten + 480 + sr * 900, 480, 5200);
+
+      voice.src.playbackRate.setTargetAtTime(rate, now, 0.045);
+      voice.filter.frequency.setTargetAtTime(cutoff, now, 0.055);
+      voice.gain.gain.setTargetAtTime(targetGain, now, 0.05);
+      if (voice.panner) {
+        voice.panner.pan.setTargetAtTime(pan, now, 0.045);
+      }
+    }
+  }
+
+  // ---------- Main Per-Frame Telemetry Update ----------
+  // Supports both rich telemetry object { speedRatio, rpm, maxRpm, gear, throttle,
+  // braking, offTrackBlend, tyreSlip, raceActive, inRaceView, countingDown, revBlip }
+  // and legacy positional signature (speedRatio, isBraking, isOffTrack, raceActive, inRaceView, throttle)
+  function update(arg0, isBraking, isOffTrack, raceActive, inRaceView, throttle) {
+    if (!initialized || !ctx || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+
+    var sr, rpm, maxRpm, gear, thr, brk, offBlend, tyreSlip, active, inView, countingDown, revBlip;
+    if (arg0 && typeof arg0 === 'object') {
+      sr           = clamp(arg0.speedRatio || 0, 0, 1.25);
+      maxRpm       = arg0.maxRpm || 15000;
+      rpm          = clamp(arg0.rpm || (4200 + sr * 9600), 3200, maxRpm + 800);
+      gear         = arg0.gear || 0;
+      thr          = clamp(arg0.throttle || 0, 0, 1);
+      brk          = !!arg0.braking;
+      offBlend     = clamp(arg0.offTrackBlend !== undefined ? arg0.offTrackBlend : (arg0.offTrack ? 1 : 0), 0, 1);
+      tyreSlip     = clamp(arg0.tyreSlip || 0, 0, 1);
+      active       = !!arg0.raceActive;
+      inView       = !!arg0.inRaceView;
+      countingDown = !!arg0.countingDown;
+      revBlip      = clamp(arg0.revBlip || 0, 0, 1);
+    } else {
+      sr           = clamp(arg0 || 0, 0, 1.25);
+      maxRpm       = 15000;
+      thr          = clamp(throttle || 0, 0, 1);
+      brk          = !!isBraking;
+      offBlend     = isOffTrack ? 1 : 0;
+      tyreSlip     = (brk && sr > 0.25) ? clamp(sr * 0.85, 0, 1) : 0;
+      active       = !!raceActive;
+      inView       = !!inRaceView;
+      countingDown = false;
+      revBlip      = 0;
+      gear         = sr < 0.02 ? 0 : clamp(Math.ceil(sr * 8), 1, 8);
+      rpm          = active ? (4600 + sr * 8200 + ((sr * 7.5) % 1) * 2000 + thr * 600) : 4200;
+    }
 
     // Smoothly duck background music during live racing; keep music continuous across every screen
-    var nextCtx = raceActive ? 'race' : (inRaceView ? 'pause' : 'menu');
-    if (musicContext !== nextCtx) {
-      musicContext = nextCtx;
-    }
+    var nextCtx = active ? 'race' : (inView ? 'pause' : 'menu');
+    if (musicContext !== nextCtx) musicContext = nextCtx;
     applyMusicDucking(false);
 
-    if (!inRaceView) {
-      engGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    if (!inView) {
+      engMasterGain.gain.setTargetAtTime(0.0001, now, 0.08);
       windGain.gain.setTargetAtTime(0.0001, now, 0.08);
       screechGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      asphaltGain.gain.setTargetAtTime(0.0001, now, 0.06);
       gravelGain.gain.setTargetAtTime(0.0001, now, 0.06);
       crowdGain.gain.setTargetAtTime(0.0001, now, 0.12);
       if (crowdMidGain) crowdMidGain.gain.setTargetAtTime(0.0001, now, 0.12);
       if (crowdHighGain) crowdHighGain.gain.setTargetAtTime(0.0001, now, 0.12);
+      silenceAIVoices(now);
       crowdBoost = 0;
       return;
     }
 
-    // F1 gear-stepped pitch curve (8 gears feel)
-    var gearFrac = (sr * 7.5) % 1;
-    var baseFreq = raceActive
-      ? (88 + sr * 255 + gearFrac * 34 + thr * 18)
-      : (74 + Math.sin(now * 9) * 2.5);
+    // ---- A. Multi-Layer Realistic F1 Engine Crossfading & Pitch Tracking ----
+    var effRpm = active
+      ? rpm
+      : (countingDown ? (4300 + thr * 5200 + Math.sin(now * 11) * 140) : (4150 + Math.sin(now * 8.5) * 95));
+    var rpmNorm = clamp((effRpm - 3800) / (maxRpm - 3800), 0, 1.05);
+    var load = active ? clamp(Math.max(thr, revBlip * 0.85), 0, 1) : (countingDown ? clamp(0.25 + thr * 0.75, 0, 1) : 0.12);
 
-    engOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    engOsc2.frequency.setTargetAtTime(baseFreq * 2.01, now, 0.04);
-    engOsc3.frequency.setTargetAtTime(baseFreq * 3.98, now, 0.04);
-    engFilter.frequency.setTargetAtTime(340 + sr * 1750 + thr * 350, now, 0.05);
+    // Trigger authentic exhaust overrun pops when snapping off throttle from high RPM
+    if (active && lastThrottle > 0.35 && thr < 0.08 && effRpm > 8400 && sr > 0.25) {
+      playExhaustPop(clamp(0.45 + rpmNorm * 0.55, 0.45, 1.0));
+    } else if (active && brk && thr < 0.05 && effRpm > 9200 && Math.random() < 0.025) {
+      playExhaustPop(0.58);
+    }
 
-    var engLevel = raceActive ? (0.11 + sr * 0.18 + thr * 0.05) : 0.055;
-    engGain.gain.setTargetAtTime(engLevel, now, 0.06);
+    // Smooth crossfade weights across Idle, Mid-Load, High-RPM, and Overrun Decel
+    var wIdle  = clamp(1.0 - (effRpm - 4800) / 3400, 0, 1);
+    var wHigh  = clamp((effRpm - 9200) / 4200, 0, 1);
+    var wMid   = clamp(1.0 - wIdle * 0.85 - wHigh * 0.55, 0.08, 1);
+    var wDecel = (active && load < 0.30 && effRpm > 5600)
+      ? clamp((1.0 - load / 0.30) * clamp((effRpm - 5400) / 3800, 0, 1), 0, 1)
+      : 0;
 
-    var windLevel = raceActive ? Math.pow(sr, 2) * 0.12 : 0.0001;
-    windGain.gain.setTargetAtTime(windLevel, now, 0.08);
-    windFilter.frequency.setTargetAtTime(360 + sr * 1400, now, 0.08);
+    var onLoadScale = 0.48 + 0.52 * load;
+    var idleGain  = Math.max(0.0001, wIdle * (0.72 + 0.28 * load));
+    var midGain   = Math.max(0.0001, wMid * onLoadScale * (1.0 - wDecel * 0.62));
+    var highGain  = Math.max(0.0001, wHigh * (0.58 + 0.42 * load) * (1.0 - wDecel * 0.48));
+    var decelGain = Math.max(0.0001, wDecel * 0.88);
 
-    var screechLevel = (raceActive && isBraking && sr > 0.25) ? 0.085 * sr : 0.0001;
-    screechGain.gain.setTargetAtTime(screechLevel, now, 0.04);
+    // Pitch-track each seamless loop accurately to live RPM
+    if (engLayers.idle) {
+      engLayers.idle.src.playbackRate.setTargetAtTime(clamp(effRpm / engLayers.idle.baseRpm, 0.68, 2.2), now, 0.028);
+      engLayers.idle.gain.gain.setTargetAtTime(idleGain, now, 0.035);
+    }
+    if (engLayers.mid) {
+      engLayers.mid.src.playbackRate.setTargetAtTime(clamp(effRpm / engLayers.mid.baseRpm, 0.48, 1.85), now, 0.025);
+      engLayers.mid.gain.gain.setTargetAtTime(midGain, now, 0.03);
+    }
+    if (engLayers.high) {
+      engLayers.high.src.playbackRate.setTargetAtTime(clamp(effRpm / engLayers.high.baseRpm, 0.56, 1.28), now, 0.022);
+      engLayers.high.gain.gain.setTargetAtTime(highGain, now, 0.03);
+    }
+    if (engLayers.decel) {
+      engLayers.decel.src.playbackRate.setTargetAtTime(clamp(effRpm / engLayers.decel.baseRpm, 0.46, 1.68), now, 0.028);
+      engLayers.decel.gain.gain.setTargetAtTime(decelGain, now, 0.035);
+    }
 
-    var gravelLevel = (raceActive && isOffTrack && sr > 0.08) ? 0.16 * Math.min(1, sr * 1.4) : 0.0001;
-    gravelGain.gain.setTargetAtTime(gravelLevel, now, 0.05);
+    // Dynamic exhaust formant & lowpass open aggressively under throttle + high RPM
+    var bodyCutoff = active
+      ? (1150 + rpmNorm * 4200 + load * 1900)
+      : (countingDown ? (950 + load * 2600) : 820);
+    engBodyFilter.frequency.setTargetAtTime(clamp(bodyCutoff, 680, 7600), now, 0.035);
+    engFormantFilter.frequency.setTargetAtTime(640 + rpmNorm * 1500 + load * 260, now, 0.04);
+    engFormantFilter.gain.setTargetAtTime(2.6 + load * 3.4 + rpmNorm * 1.4, now, 0.04);
 
-    // Multi-layered stadium crowd cheering (proximity + overtake/start/finish boosts)
+    // MGU-H / Turbocharger spool whine tracks high RPM & boost
+    if (turboOsc && turboGain) {
+      var turboFreq = 1850 + rpmNorm * 3800 + load * 650;
+      var turboLvl = active ? clamp((rpmNorm * 0.65 + load * 0.35 - 0.25) * 0.065, 0.0001, 0.055) : 0.0001;
+      turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
+      turboGain.gain.setTargetAtTime(turboLvl, now, 0.05);
+    }
+
+    // Master engine level (with brief F1 seamless-shift ignition cut dip during upshifts)
+    var cutMult = now < shiftCutUntil ? 0.54 : 1.0;
+    var baseEngLvl = active
+      ? (0.20 + rpmNorm * 0.16 + load * 0.10) * cutMult
+      : (countingDown ? (0.14 + load * 0.14) : 0.095);
+    engMasterGain.gain.setTargetAtTime(baseEngLvl, now, now < shiftCutUntil ? 0.012 : 0.045);
+
+    // ---- B. High-Speed Aerodynamic Wind Noise ----
+    var windLvl = active ? Math.pow(sr, 2.1) * 0.22 : 0.0001;
+    windGain.gain.setTargetAtTime(Math.max(0.0001, windLvl), now, 0.07);
+    windFilter.frequency.setTargetAtTime(420 + sr * 2150, now, 0.07);
+    if (windSrc) windSrc.playbackRate.setTargetAtTime(0.85 + sr * 0.45, now, 0.08);
+
+    // ---- C. Slip-Driven Tyre Squeal (Sharp Turns & Heavy Braking) ----
+    var slipIntensity = active ? clamp(tyreSlip, 0, 1) : 0;
+    var screechLvl = slipIntensity > 0.06 ? (Math.pow(slipIntensity, 1.15) * 0.24 * clamp(0.45 + sr * 0.65, 0.45, 1.1)) : 0.0001;
+    screechGain.gain.setTargetAtTime(Math.max(0.0001, screechLvl), now, 0.035);
+    screechFilter.frequency.setTargetAtTime(1420 + slipIntensity * 720 + sr * 340, now, 0.04);
+    if (screechSrc) screechSrc.playbackRate.setTargetAtTime(0.86 + slipIntensity * 0.28 + sr * 0.14, now, 0.045);
+
+    // ---- D. Surface-Aware Road Noise (Asphalt Rolling + Off-Track Gravel) ----
+    var aspLvl = (active && sr > 0.02) ? (Math.pow(sr, 0.85) * 0.18 * (1.0 - offBlend * 0.68)) : 0.0001;
+    asphaltGain.gain.setTargetAtTime(Math.max(0.0001, aspLvl), now, 0.06);
+    asphaltFilter.frequency.setTargetAtTime(320 + sr * 1180, now, 0.06);
+    if (asphaltSrc) asphaltSrc.playbackRate.setTargetAtTime(0.76 + sr * 0.56, now, 0.06);
+
+    var grvLvl = (active && offBlend > 0.02 && sr > 0.04) ? (offBlend * Math.min(1, sr * 1.45) * 0.30) : 0.0001;
+    gravelGain.gain.setTargetAtTime(Math.max(0.0001, grvLvl), now, 0.045);
+    gravelFilter.frequency.setTargetAtTime(950 + sr * 1500, now, 0.05);
+    if (gravelSrc) gravelSrc.playbackRate.setTargetAtTime(0.82 + sr * 0.50, now, 0.05);
+
+    // ---- E. Multi-Layered Stadium Crowd Cheering ----
     crowdBoost *= 0.962;
     if (crowdBoost < 0.005) crowdBoost = 0;
     var energy = Math.min(1, Math.max(crowdTarget, crowdBoost * 0.95));
     var wave = 0.88 + Math.sin(now * 2.9) * 0.08 + Math.sin(now * 6.4) * 0.04;
-    var lowLv = 0.009 + energy * 0.072 * wave;
-    var midLv = (0.003 + Math.pow(energy, 1.25) * 0.058) * (0.9 + Math.sin(now * 4.7) * 0.1);
+    var lowLv  = 0.009 + energy * 0.072 * wave;
+    var midLv  = (0.003 + Math.pow(energy, 1.25) * 0.058) * (0.9 + Math.sin(now * 4.7) * 0.1);
     var highLv = Math.pow(energy, 1.5) * 0.036 * (0.85 + Math.sin(now * 8.1) * 0.15);
 
     crowdGain.gain.setTargetAtTime(lowLv, now, 0.14);
@@ -624,25 +1052,188 @@
       crowdHighGain.gain.setTargetAtTime(highLv, now, 0.14);
       crowdHighFilter.frequency.setTargetAtTime(2200 + energy * 650, now, 0.14);
     }
+
+    lastRpm = effRpm;
+    lastGear = gear;
+    lastThrottle = thr;
   }
 
-  function playGearShift(upshift) {
+  // ---------- Distinct Upshift & Downshift Gear Sounds ----------
+  function playGearShift(upshift, rpmNorm) {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
-    var osc = ctx.createOscillator();
+    var r = clamp(rpmNorm !== undefined ? rpmNorm : 0.78, 0.25, 1.0);
+
+    if (upshift) {
+      // Brief 65 ms F1 seamless-shift ignition cut on main engine bus
+      shiftCutUntil = now + 0.068;
+
+      // Crisp exhaust ignition-cut bark
+      var bark = ctx.createOscillator();
+      var flt = ctx.createBiquadFilter();
+      var g = ctx.createGain();
+      bark.type = 'sawtooth';
+      bark.frequency.setValueAtTime(260 + r * 140, now);
+      bark.frequency.exponentialRampToValueAtTime(105 + r * 40, now + 0.068);
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(780 + r * 620, now);
+      flt.Q.value = 1.6;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.20, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      bark.connect(flt); flt.connect(g); g.connect(engineBus);
+      bark.start(now); bark.stop(now + 0.085);
+
+      // Pneumatic paddle-shift mechanical thump
+      if (noiseBuffer) {
+        var n = ctx.createBufferSource();
+        n.buffer = noiseBuffer;
+        var bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = 1650; bp.Q.value = 2.4;
+        var ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.14, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+        n.connect(bp); bp.connect(ng); ng.connect(engineBus);
+        n.start(now, Math.random() * 0.5, 0.038);
+      }
+    } else {
+      // Downshift: realistic automatic rev-match throttle blip + exhaust pop!
+      var blip1 = ctx.createOscillator();
+      var blip2 = ctx.createOscillator();
+      var bFlt = ctx.createBiquadFilter();
+      var bg = ctx.createGain();
+
+      blip1.type = 'sawtooth';
+      blip2.type = 'triangle';
+      var fStart = 210 + r * 110;
+      var fPeak  = 345 + r * 165;
+      blip1.frequency.setValueAtTime(fStart, now);
+      blip1.frequency.exponentialRampToValueAtTime(fPeak, now + 0.038);
+      blip1.frequency.exponentialRampToValueAtTime(fStart * 1.12, now + 0.115);
+
+      blip2.frequency.setValueAtTime(fStart * 2.0, now);
+      blip2.frequency.exponentialRampToValueAtTime(fPeak * 2.0, now + 0.038);
+      blip2.frequency.exponentialRampToValueAtTime(fStart * 2.24, now + 0.115);
+
+      bFlt.type = 'lowpass';
+      bFlt.Q.value = 2.2;
+      bFlt.frequency.setValueAtTime(950, now);
+      bFlt.frequency.exponentialRampToValueAtTime(2800, now + 0.038);
+      bFlt.frequency.exponentialRampToValueAtTime(1050, now + 0.115);
+
+      bg.gain.setValueAtTime(0.001, now);
+      bg.gain.linearRampToValueAtTime(0.22, now + 0.012);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.125);
+
+      var b2g = ctx.createGain(); b2g.gain.value = 0.52;
+      blip1.connect(bFlt);
+      blip2.connect(b2g); b2g.connect(bFlt);
+      bFlt.connect(bg); bg.connect(engineBus);
+      blip1.start(now); blip2.start(now);
+      blip1.stop(now + 0.135); blip2.stop(now + 0.135);
+
+      // Subtle pneumatic downshift clack + overrun exhaust crackle
+      if (r > 0.45) {
+        playExhaustPop(0.55 + r * 0.35);
+      }
+    }
+  }
+
+  // ---------- Realistic Engine Startup & Shutdown Sequences ----------
+  function playEngineStartup() {
+    unlock();
+    if (!ctx || muted || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+
+    // Stage 1: High-torque starter motor cranking whine (0.00s -> 0.28s)
+    var starter = ctx.createOscillator();
+    var starterG = ctx.createGain();
+    starter.type = 'triangle';
+    starter.frequency.setValueAtTime(340, now);
+    starter.frequency.linearRampToValueAtTime(510, now + 0.26);
+    starterG.gain.setValueAtTime(0.001, now);
+    starterG.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    starterG.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+    starter.connect(starterG); starterG.connect(engineBus);
+    starter.start(now); starter.stop(now + 0.32);
+
+    // Stage 2 & 3: Combustion fire-up -> fierce flare -> settle into warm idle (0.24s -> 1.35s)
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('mid');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(0.42, now + 0.22);
+    src.playbackRate.exponentialRampToValueAtTime(1.18, now + 0.50);
+    src.playbackRate.exponentialRampToValueAtTime(0.52, now + 1.25);
+
+    var flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.Q.value = 2.0;
+    flt.frequency.setValueAtTime(620, now + 0.22);
+    flt.frequency.exponentialRampToValueAtTime(3600, now + 0.50);
+    flt.frequency.exponentialRampToValueAtTime(980, now + 1.25);
+
     var g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(upshift ? 240 : 340, now);
-    osc.frequency.exponentialRampToValueAtTime(upshift ? 110 : 190, now + 0.065);
-    g.gain.setValueAtTime(0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-    osc.connect(g); g.connect(engineBus);
-    osc.start(now); osc.stop(now + 0.085);
+    g.gain.setValueAtTime(0.001, now + 0.22);
+    g.gain.linearRampToValueAtTime(0.30, now + 0.34);
+    g.gain.setValueAtTime(0.24, now + 0.62);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.32);
+
+    src.connect(flt); flt.connect(g); g.connect(engineBus);
+    src.start(now + 0.22);
+    src.stop(now + 1.36);
+
+    // Exhaust ignition fire bark
+    if (noiseBuffer) {
+      var n = ctx.createBufferSource();
+      n.buffer = noiseBuffer;
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 540; bp.Q.value = 1.4;
+      var ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now + 0.24);
+      ng.gain.linearRampToValueAtTime(0.22, now + 0.27);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+      n.connect(bp); bp.connect(ng); ng.connect(engineBus);
+      n.start(now + 0.24, 0.1, 0.22);
+    }
+  }
+
+  function playEngineShutdown() {
+    if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    var now = ctx.currentTime;
+
+    // Decelerating engine kill-switch spin-down using realistic idle/decel buffer
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('idle');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(1.15, now);
+    src.playbackRate.exponentialRampToValueAtTime(0.24, now + 0.56);
+
+    var flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(1450, now);
+    flt.frequency.exponentialRampToValueAtTime(220, now + 0.56);
+
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.60);
+
+    src.connect(flt); flt.connect(g); g.connect(engineBus);
+    src.start(now); src.stop(now + 0.64);
+
+    // Subtle MGU-H / turbo turbine coast-down whistle
+    var whine = ctx.createOscillator();
+    var wg = ctx.createGain();
+    whine.type = 'sine';
+    whine.frequency.setValueAtTime(2200, now);
+    whine.frequency.exponentialRampToValueAtTime(340, now + 0.55);
+    wg.gain.setValueAtTime(0.045, now);
+    wg.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
+    whine.connect(wg); wg.connect(engineBus);
+    whine.start(now); whine.stop(now + 0.60);
   }
 
   // ---------- Racing-Themed UI Sound Effects ----------
-
-  // 1. Subtle electronic racing telemetry tick on hover
   function playHover() {
     var nowMs = Date.now();
     if (nowMs - lastHoverMs < 48) return;
@@ -661,7 +1252,6 @@
     osc.start(now); osc.stop(now + 0.036);
   }
 
-  // 2. Crisp mechanical / electronic confirmation click
   function playClick() {
     var nowMs = Date.now();
     if (nowMs - lastClickMs < 35) return;
@@ -681,7 +1271,6 @@
     osc.connect(g); g.connect(envBus);
     osc.start(now); osc.stop(now + 0.062);
 
-    // Subtle mechanical micro-latch transient
     if (noiseBuffer) {
       var n = ctx.createBufferSource();
       n.buffer = noiseBuffer;
@@ -695,66 +1284,52 @@
     }
   }
 
-  // 3. Start Race — powerful F1 engine rev + cinematic launch drop
+  // Start Race — realistic F1 engine startup rev + cinematic launch sub-drop
   function playStartRace() {
     unlock();
     if (!ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 
-    // Multi-harmonic F1 rev sweep (idle -> high RPM -> settle into launch)
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('mid');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(0.58, now);
+    src.playbackRate.exponentialRampToValueAtTime(1.52, now + 0.28);
+    src.playbackRate.exponentialRampToValueAtTime(0.82, now + 0.58);
+
     var flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
-    flt.Q.value = 3.4;
-    flt.frequency.setValueAtTime(420, now);
-    flt.frequency.exponentialRampToValueAtTime(2600, now + 0.27);
-    flt.frequency.exponentialRampToValueAtTime(780, now + 0.54);
+    flt.Q.value = 2.0;
+    flt.frequency.setValueAtTime(800, now);
+    flt.frequency.exponentialRampToValueAtTime(4200, now + 0.28);
+    flt.frequency.exponentialRampToValueAtTime(1250, now + 0.58);
 
     var revGain = ctx.createGain();
     revGain.gain.setValueAtTime(0.001, now);
-    revGain.gain.linearRampToValueAtTime(0.24, now + 0.04);
-    revGain.gain.setValueAtTime(0.22, now + 0.28);
-    revGain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
-    flt.connect(revGain);
-    revGain.connect(engineBus);
+    revGain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    revGain.gain.setValueAtTime(0.28, now + 0.30);
+    revGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
 
-    var r1 = ctx.createOscillator();
-    var r2 = ctx.createOscillator();
-    r1.type = 'sawtooth';
-    r2.type = 'sawtooth';
-    r1.frequency.setValueAtTime(105, now);
-    r1.frequency.exponentialRampToValueAtTime(340, now + 0.26);
-    r1.frequency.exponentialRampToValueAtTime(215, now + 0.54);
+    src.connect(flt); flt.connect(revGain); revGain.connect(engineBus);
+    src.start(now); src.stop(now + 0.65);
 
-    r2.frequency.setValueAtTime(211, now);
-    r2.frequency.exponentialRampToValueAtTime(684, now + 0.26);
-    r2.frequency.exponentialRampToValueAtTime(432, now + 0.54);
-
-    var r2g = ctx.createGain();
-    r2g.gain.value = 0.45;
-    r1.connect(flt);
-    r2.connect(r2g); r2g.connect(flt);
-    r1.start(now); r2.start(now);
-    r1.stop(now + 0.58); r2.stop(now + 0.58);
-
-    // Cinematic sub-bass impact thump
     var sub = ctx.createOscillator();
     var subG = ctx.createGain();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(110, now);
     sub.frequency.exponentialRampToValueAtTime(38, now + 0.36);
     subG.gain.setValueAtTime(0.001, now);
-    subG.gain.linearRampToValueAtTime(0.28, now + 0.015);
+    subG.gain.linearRampToValueAtTime(0.26, now + 0.015);
     subG.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
     sub.connect(subG); subG.connect(envBus);
     sub.start(now); sub.stop(now + 0.42);
   }
 
-  // 4. Track selection — crisp motorsport telemetry lock-in chime
   function playTrackSelect() {
     unlock();
     if (!ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
-    var freqs = [587.33, 880.0]; // D5 -> A5 clean fifth
+    var freqs = [587.33, 880.0];
     freqs.forEach(function (f, i) {
       var t = now + i * 0.048;
       var osc = ctx.createOscillator();
@@ -769,32 +1344,31 @@
     });
   }
 
-  // 5. Car selection — short mechanical latch + brief throttle blip
   function playCarSelect() {
     unlock();
     if (!ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 
-    var osc = ctx.createOscillator();
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('mid');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(0.68, now);
+    src.playbackRate.exponentialRampToValueAtTime(1.24, now + 0.075);
+    src.playbackRate.exponentialRampToValueAtTime(0.74, now + 0.18);
+
     var flt = ctx.createBiquadFilter();
-    var g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(295, now + 0.065);
-    osc.frequency.exponentialRampToValueAtTime(175, now + 0.15);
-
     flt.type = 'lowpass';
-    flt.frequency.setValueAtTime(1350, now);
-    flt.frequency.exponentialRampToValueAtTime(480, now + 0.15);
+    flt.frequency.setValueAtTime(2200, now);
+    flt.frequency.exponentialRampToValueAtTime(760, now + 0.18);
 
+    var g = ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.13, now + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+    g.gain.linearRampToValueAtTime(0.20, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
 
-    osc.connect(flt); flt.connect(g); g.connect(engineBus);
-    osc.start(now); osc.stop(now + 0.18);
+    src.connect(flt); flt.connect(g); g.connect(engineBus);
+    src.start(now); src.stop(now + 0.21);
 
-    // Crisp mechanical switch click
     var click = ctx.createOscillator();
     var cg = ctx.createGain();
     click.type = 'triangle';
@@ -806,7 +1380,6 @@
     click.start(now); click.stop(now + 0.035);
   }
 
-  // 6. Back / Done / Exit — smooth descending UI transition tone
   function playBack() {
     unlock();
     if (!ctx || muted || ctx.state !== 'running') return;
@@ -841,14 +1414,14 @@
   function playCollision(strength) {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
-    var s = Math.max(0.2, Math.min(1, strength || 0.6));
+    var s = clamp(strength || 0.6, 0.2, 1.0);
 
     var osc = ctx.createOscillator();
     var g = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(130, now);
+    osc.frequency.setValueAtTime(135, now);
     osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
-    g.gain.setValueAtTime(0.28 * s, now);
+    g.gain.setValueAtTime(0.30 * s, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(g); g.connect(envBus);
     osc.start(now); osc.stop(now + 0.24);
@@ -857,24 +1430,22 @@
       var nSrc = ctx.createBufferSource();
       nSrc.buffer = noiseBuffer;
       var hp = ctx.createBiquadFilter();
-      hp.type = 'bandpass'; hp.frequency.value = 1100;
+      hp.type = 'bandpass'; hp.frequency.value = 1250;
       var ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.18 * s, now);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      ng.gain.setValueAtTime(0.20 * s, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
       nSrc.connect(hp); hp.connect(ng); ng.connect(envBus);
-      nSrc.start(now, 0, 0.16);
+      nSrc.start(now, Math.random() * 0.6, 0.17);
     }
   }
 
-  // 7. Race completion — celebratory championship motorsport fanfare + stadium crowd surge
   function playCelebration() {
     unlock();
     if (!ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
     crowdBoost = 1.0;
 
-    // Uplifting D-major victory arpeggio resolving to rich triad chord
-    var notes = [587.33, 739.99, 880.00, 1174.66]; // D5, F#5, A5, D6
+    var notes = [587.33, 739.99, 880.00, 1174.66];
     notes.forEach(function (f, i) {
       var t = now + i * 0.095;
       var o1 = ctx.createOscillator();
@@ -895,92 +1466,69 @@
   }
 
   // ---------- Cinematic Intro Sound Effects ----------
-
-  // Intro Act 1: F1 V6 engine startup ignition & twin throttle-blip rev
   function playIntroIgnition() {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 
+    playEngineStartup();
+
+    // Second dramatic high-RPM throttle blip before launch
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('high');
+    src.loop = true;
+    src.playbackRate.setValueAtTime(0.62, now + 0.80);
+    src.playbackRate.exponentialRampToValueAtTime(1.12, now + 1.18);
+    src.playbackRate.exponentialRampToValueAtTime(0.72, now + 1.56);
+
     var flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
-    flt.Q.value = 3.2;
-    flt.frequency.setValueAtTime(240, now);
-    flt.frequency.exponentialRampToValueAtTime(1650, now + 0.45);
-    flt.frequency.exponentialRampToValueAtTime(720, now + 0.72);
-    flt.frequency.exponentialRampToValueAtTime(2750, now + 1.18);
-    flt.frequency.exponentialRampToValueAtTime(980, now + 1.55);
+    flt.frequency.setValueAtTime(1200, now + 0.80);
+    flt.frequency.exponentialRampToValueAtTime(4800, now + 1.18);
+    flt.frequency.exponentialRampToValueAtTime(1400, now + 1.56);
 
     var g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.20, now + 0.09);
-    g.gain.setValueAtTime(0.16, now + 0.68);
-    g.gain.linearRampToValueAtTime(0.25, now + 1.12);
+    g.gain.setValueAtTime(0.001, now + 0.80);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.92);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.58);
-    flt.connect(g);
-    g.connect(engineBus);
 
-    var o1 = ctx.createOscillator();
-    var o2 = ctx.createOscillator();
-    o1.type = 'sawtooth';
-    o2.type = 'triangle';
-    o1.frequency.setValueAtTime(64, now);
-    o1.frequency.exponentialRampToValueAtTime(245, now + 0.44);
-    o1.frequency.exponentialRampToValueAtTime(145, now + 0.72);
-    o1.frequency.exponentialRampToValueAtTime(365, now + 1.16);
-    o1.frequency.exponentialRampToValueAtTime(220, now + 1.55);
-
-    o2.frequency.setValueAtTime(129, now);
-    o2.frequency.exponentialRampToValueAtTime(492, now + 0.44);
-    o2.frequency.exponentialRampToValueAtTime(292, now + 0.72);
-    o2.frequency.exponentialRampToValueAtTime(734, now + 1.16);
-    o2.frequency.exponentialRampToValueAtTime(442, now + 1.55);
-
-    var o2g = ctx.createGain();
-    o2g.gain.value = 0.45;
-    o1.connect(flt);
-    o2.connect(o2g); o2g.connect(flt);
-    o1.start(now); o2.start(now);
-    o1.stop(now + 1.62); o2.stop(now + 1.62);
+    src.connect(flt); flt.connect(g); g.connect(engineBus);
+    src.start(now + 0.80); src.stop(now + 1.62);
   }
 
-  // Intro Act 2/3: High-speed F1 pack Doppler fly-by + aero wind rush
   function playIntroFlyby() {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 
+    var src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer('high');
+    src.loop = true;
+    // Authentic F1 pack Doppler shift as cars scream past the trackside camera
+    src.playbackRate.setValueAtTime(1.08, now);
+    src.playbackRate.exponentialRampToValueAtTime(1.26, now + 0.36);
+    src.playbackRate.exponentialRampToValueAtTime(0.64, now + 1.24);
+
     var flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
-    flt.Q.value = 2.6;
-    flt.frequency.setValueAtTime(900, now);
-    flt.frequency.exponentialRampToValueAtTime(3100, now + 0.42);
-    flt.frequency.exponentialRampToValueAtTime(460, now + 1.25);
+    flt.Q.value = 1.6;
+    flt.frequency.setValueAtTime(1400, now);
+    flt.frequency.exponentialRampToValueAtTime(5200, now + 0.38);
+    flt.frequency.exponentialRampToValueAtTime(720, now + 1.24);
 
     var g = ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.24, now + 0.36);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.36);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.28);
-    flt.connect(g);
-    g.connect(engineBus);
 
-    var o1 = ctx.createOscillator();
-    var o2 = ctx.createOscillator();
-    o1.type = 'sawtooth';
-    o2.type = 'sawtooth';
-    // Classic high-to-low Doppler pitch drop as F1 pack blasts past the lens
-    o1.frequency.setValueAtTime(330, now);
-    o1.frequency.exponentialRampToValueAtTime(415, now + 0.38);
-    o1.frequency.exponentialRampToValueAtTime(162, now + 1.25);
-
-    o2.frequency.setValueAtTime(664, now);
-    o2.frequency.exponentialRampToValueAtTime(836, now + 0.38);
-    o2.frequency.exponentialRampToValueAtTime(326, now + 1.25);
-
-    var o2g = ctx.createGain();
-    o2g.gain.value = 0.38;
-    o1.connect(flt);
-    o2.connect(o2g); o2g.connect(flt);
-    o1.start(now); o2.start(now);
-    o1.stop(now + 1.32); o2.stop(now + 1.32);
+    var pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    src.connect(flt); flt.connect(g);
+    if (pan) {
+      pan.pan.setValueAtTime(-0.85, now);
+      pan.pan.linearRampToValueAtTime(0.85, now + 1.15);
+      g.connect(pan); pan.connect(engineBus);
+    } else {
+      g.connect(engineBus);
+    }
+    src.start(now); src.stop(now + 1.32);
 
     if (noiseBuffer) {
       var n = ctx.createBufferSource();
@@ -988,18 +1536,17 @@
       var bp = ctx.createBiquadFilter();
       bp.type = 'bandpass'; bp.Q.value = 1.1;
       bp.frequency.setValueAtTime(420, now);
-      bp.frequency.exponentialRampToValueAtTime(1950, now + 0.40);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + 0.38);
       bp.frequency.exponentialRampToValueAtTime(380, now + 1.15);
       var ng = ctx.createGain();
       ng.gain.setValueAtTime(0.001, now);
-      ng.gain.linearRampToValueAtTime(0.16, now + 0.38);
+      ng.gain.linearRampToValueAtTime(0.18, now + 0.38);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
       n.connect(bp); bp.connect(ng); ng.connect(envBus);
       n.start(now, 0.2, 1.22);
     }
   }
 
-  // Intro Act 4: Cinematic "F1 GRAND PRIX" logo reveal sub-boom & metallic chord
   function playIntroLogoHit() {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
     var now = ctx.currentTime;
@@ -1015,7 +1562,7 @@
     sub.connect(subG); subG.connect(envBus);
     sub.start(now); sub.stop(now + 0.72);
 
-    var chord = [293.66, 440.00, 587.33]; // D4, A4, D5 heroic fifth power chord
+    var chord = [293.66, 440.00, 587.33];
     chord.forEach(function (f, idx) {
       var o = ctx.createOscillator();
       var flt = ctx.createBiquadFilter();
@@ -1033,56 +1580,50 @@
     });
   }
 
-  // Smooth descending cockpit power-down cue on Quit Game confirmation
+  // Smooth engine kill-switch spin-down + cockpit power-down cue on Quit Game confirmation
   function playShutdown() {
     if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    playEngineShutdown();
+
     var now = ctx.currentTime;
-    var osc = ctx.createOscillator();
     var sub = ctx.createOscillator();
-    var flt = ctx.createBiquadFilter();
     var g = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(480, now);
-    osc.frequency.exponentialRampToValueAtTime(140, now + 0.30);
-
     sub.type = 'sine';
     sub.frequency.setValueAtTime(120, now);
-    sub.frequency.exponentialRampToValueAtTime(42, now + 0.32);
-
-    flt.type = 'lowpass';
-    flt.frequency.setValueAtTime(1400, now);
-    flt.frequency.exponentialRampToValueAtTime(260, now + 0.32);
-
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.34);
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.14, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
-
-    osc.connect(flt);
-    sub.connect(flt);
-    flt.connect(g);
-    g.connect(envBus);
-    osc.start(now); sub.start(now);
-    osc.stop(now + 0.36); sub.stop(now + 0.36);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+    sub.connect(g); g.connect(envBus);
+    sub.start(now); sub.stop(now + 0.38);
   }
 
-  // Stop all music, sound effects, continuous oscillators, and suspend AudioContext
+  // Stop all music, sound effects, continuous engine/surface loops, AI voices & suspend AudioContext
   function shutdown() {
     stopMusic();
     crowdTarget = 0;
     crowdBoost = 0;
+    activeAIVoiceCount = 0;
     if (!initialized || !ctx) return;
     var now = ctx.currentTime;
     try {
       if (masterGain) masterGain.gain.setTargetAtTime(0, now, 0.015);
       if (musicGain) musicGain.gain.setTargetAtTime(0, now, 0.015);
-      if (engGain) engGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (engMasterGain) engMasterGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (turboGain) turboGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (windGain) windGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (screechGain) screechGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      if (asphaltGain) asphaltGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (gravelGain) gravelGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (crowdGain) crowdGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (crowdMidGain) crowdMidGain.gain.setTargetAtTime(0.0001, now, 0.015);
       if (crowdHighGain) crowdHighGain.gain.setTargetAtTime(0.0001, now, 0.015);
+      for (var k in engLayers) {
+        if (engLayers[k] && engLayers[k].gain) {
+          engLayers[k].gain.gain.setTargetAtTime(0.0001, now, 0.015);
+        }
+      }
+      silenceAIVoices(now);
       if (ctx.state === 'running' && typeof ctx.suspend === 'function') {
         var sp = ctx.suspend();
         if (sp && typeof sp.catch === 'function') sp.catch(function () {});
@@ -1102,17 +1643,17 @@
   }
 
   function setMusicVolume(v) {
-    volMusic = Math.max(0, Math.min(1, Number(v)));
+    volMusic = clamp(Number(v), 0, 1);
     applyBusVolumes(false);
   }
 
   function setEngineVolume(v) {
-    volEngine = Math.max(0, Math.min(1, Number(v)));
+    volEngine = clamp(Number(v), 0, 1);
     applyBusVolumes(false);
   }
 
   function setEnvVolume(v) {
-    volEnv = Math.max(0, Math.min(1, Number(v)));
+    volEnv = clamp(Number(v), 0, 1);
     applyBusVolumes(false);
   }
 
@@ -1126,12 +1667,32 @@
     }
   }
 
+  function getAudioTelemetry() {
+    return {
+      initialized: initialized,
+      running: !!(initialized && ctx && ctx.state === 'running'),
+      muted: muted,
+      musicRunning: musicRunning,
+      loadedAssets: loadedAssetCount,
+      totalAssets: ASSET_KEYS.length,
+      rpm: Math.round(lastRpm),
+      gear: lastGear,
+      activeAIVoices: activeAIVoiceCount,
+      volumes: { music: volMusic, engine: volEngine, env: volEnv }
+    };
+  }
+
   window.RaceAudio = {
     unlock: unlock,
     tryAutoplay: tryAutoplay,
+    preloadAssets: preloadAssets,
     setMusicContext: setMusicContext,
     update: update,
+    updateAIOpponents: updateAIOpponents,
     playGearShift: playGearShift,
+    playExhaustPop: playExhaustPop,
+    playEngineStartup: playEngineStartup,
+    playEngineShutdown: playEngineShutdown,
     playClick: playClick,
     playHover: playHover,
     playStartRace: playStartRace,
@@ -1157,6 +1718,7 @@
     setEngineVolume: setEngineVolume,
     setEnvVolume: setEnvVolume,
     setMusicEnabled: setMusicEnabled,
-    isMusicEnabled: function () { return musicEnabled; }
+    isMusicEnabled: function () { return musicEnabled; },
+    getAudioTelemetry: getAudioTelemetry
   };
 })();

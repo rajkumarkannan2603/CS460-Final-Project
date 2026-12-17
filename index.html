@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>F1 Grand Prix — 3D Racing Game</title>
-  <link rel="stylesheet" href="css/style.css?v=13">
+  <link rel="stylesheet" href="css/style.css?v=14">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js?v=2"></script>
 </head>
 
@@ -316,14 +316,14 @@
         <div class="setting-row">
           <div>
             <label for="set-vol-engine">Engine &amp; Gear Volume (<span id="set-vol-engine-val">75%</span>)</label>
-            <p class="hint">F1 engine RPM and gear-shifting sounds</p>
+            <p class="hint">F1 engine RPM, gear shifts, exhaust pops &amp; nearby AI cars</p>
           </div>
           <input id="set-vol-engine" type="range" min="0" max="100" value="75">
         </div>
         <div class="setting-row">
           <div>
-            <label for="set-vol-env">Environment &amp; SFX Volume (<span id="set-vol-env-val">75%</span>)</label>
-            <p class="hint">Tyre screech, wind, collisions, crowd &amp; beeps</p>
+            <label for="set-vol-env">Sound Effects Volume (<span id="set-vol-env-val">75%</span>)</label>
+            <p class="hint">Tyre squeal, road, wind, collisions, crowd &amp; UI effects</p>
           </div>
           <input id="set-vol-env" type="range" min="0" max="100" value="75">
         </div>
@@ -394,16 +394,17 @@
           <button class="pause-btn" id="btn-pause" type="button" aria-label="Pause race">⏸ Pause</button>
         </div>
 
-        <!-- Bottom-Left: Speedometer & Gear Indicator -->
+        <!-- Bottom-Left: Speedometer, Gear & Live RPM Indicator -->
         <div class="hud-bl">
-          <div class="hud-box speedo-box" aria-label="Speedometer">
+          <div class="hud-box speedo-box" aria-label="Speedometer, Gear and RPM">
             <svg class="speedo-svg" viewBox="0 0 120 70" aria-hidden="true">
               <path class="speedo-track" d="M 10 60 A 50 50 0 0 1 110 60" />
               <path class="speedo-fill" id="speedo-arc" d="M 10 60 A 50 50 0 0 1 110 60" />
             </svg>
             <div class="speedo-readout">
               <div class="v"><span id="hud-speed">0</span> <small>km/h</small></div>
-              <div class="k"><span class="gear-pill" id="hud-gear">N</span> · SPEED</div>
+              <div class="k speedo-meta"><span class="gear-pill" id="hud-gear">N</span><span class="rpm-readout"><span id="hud-rpm">4,200</span> RPM</span></div>
+              <div class="rpm-bar-track" aria-hidden="true"><div class="rpm-bar-fill" id="hud-rpm-bar"></div></div>
             </div>
           </div>
         </div>
@@ -646,10 +647,10 @@
   </div>
 
   <script src="js/race-storage.js?v=11"></script>
-  <script src="js/race-audio.js?v=11"></script>
+  <script src="js/race-audio.js?v=12"></script>
   <script src="js/natural-environment.js?v=11"></script>
-  <script src="js/threejs-race.js?v=11"></script>
-  <script src="js/menu-ui.js?v=11"></script>
+  <script src="js/threejs-race.js?v=13"></script>
+  <script src="js/menu-ui.js?v=12"></script>
 </body>
 
 </html>

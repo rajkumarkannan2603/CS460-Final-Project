@@ -1343,6 +1343,41 @@ table.board tr.you td {
   color: #fff;
   font-weight: 900;
   font-size: 11px;
+  min-width: 24px;
+  text-align: center;
+}
+
+.speedo-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rpm-readout {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: rgba(248, 250, 252, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.rpm-bar-track {
+  width: 116px;
+  height: 4px;
+  margin: 5px auto 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.rpm-bar-fill {
+  height: 100%;
+  width: 18%;
+  border-radius: 999px;
+  background: #22c55e;
+  transition: width 0.05s linear, background-color 0.08s linear;
 }
 
 /* 5 Red Starting Lights */
@@ -1796,6 +1831,16 @@ table.board tr.you td {
 
   .speedo-readout .v {
     font-size: 17px;
+  }
+
+  .rpm-bar-track {
+    width: 90px;
+    height: 3px;
+    margin-top: 4px;
+  }
+
+  .rpm-readout {
+    font-size: 9px;
   }
 
   .start-lights {

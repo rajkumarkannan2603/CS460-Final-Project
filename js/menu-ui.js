@@ -254,6 +254,18 @@
       setTimeout(warmNext, 60);
     }));
 
+    // 4. Preload royalty-free F1 engine, tyre, road & wind seamless WAV audio loops
+    if (window.RaceAudio && window.RaceAudio.preloadAssets) {
+      tasks.push(new Promise(function (resolve) {
+        var settled = false;
+        var done = function () { if (!settled) { settled = true; resolve(); } };
+        var p = window.RaceAudio.preloadAssets();
+        if (p && typeof p.then === 'function') p.then(done, done);
+        else done();
+        setTimeout(done, 1500);
+      }));
+    }
+
     return Promise.all(tasks).then(function () {
       assetsPreloaded = true;
     }).catch(function () {

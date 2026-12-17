@@ -81,8 +81,13 @@
       aiDefense: 0.25,
       playerBrakeMult: 1.18,
       playerGrassDrag: 0.0022,
-      playerSteerAssist: 0.18,
-      playerCentrifugal: 0.22
+      playerSteerAssist: 0.24,
+      playerCentrifugal: 0.35,
+      playerGrip: 1.24,
+      playerStability: 5.2,
+      playerUndersteer: 0.32,
+      playerOversteer: 0.16,
+      playerOffTrackGrip: 0.62
     },
     medium: {
       label: 'Medium',
@@ -97,8 +102,13 @@
       aiDefense: 0.62,
       playerBrakeMult: 1.05,
       playerGrassDrag: 0.0038,
-      playerSteerAssist: 0.04,
-      playerCentrifugal: 0.75
+      playerSteerAssist: 0.06,
+      playerCentrifugal: 0.72,
+      playerGrip: 1.04,
+      playerStability: 3.4,
+      playerUndersteer: 0.62,
+      playerOversteer: 0.52,
+      playerOffTrackGrip: 0.46
     },
     hard: {
       label: 'Hard',
@@ -114,7 +124,12 @@
       playerBrakeMult: 1.00,
       playerGrassDrag: 0.0052,
       playerSteerAssist: 0.0,
-      playerCentrifugal: 1.70
+      playerCentrifugal: 1.00,
+      playerGrip: 0.92,
+      playerStability: 2.1,
+      playerUndersteer: 0.88,
+      playerOversteer: 0.90,
+      playerOffTrackGrip: 0.36
     }
   };
 
@@ -178,8 +193,35 @@
   // Camera smoothing + collision shake
   var camPos = new THREE.Vector3(0, 10, -110);
   var camLook = new THREE.Vector3(0, 1, -90);
+  var camHeading = 0;
   var camShake = 0;
+  var camShakePhase = 0;
   var camBank = 0;
+
+  // Lightweight bicycle-model vehicle physics constants
+  var CAR_SPEED_SCALE = 57.6; // converts internal speed units to scene m/s
+  var CAR_WHEELBASE = 3.4;    // effective F1 wheelbase (scene meters)
+  var STEER_MAX_LOW = 0.46;   // ~26.4 deg max front wheel angle at low speeds
+  var STEER_MAX_HIGH = 0.14;  // ~8.0 deg max front wheel angle at top speed
+
+  // 8-speed automatic F1 transmission & RPM constants (0 = Neutral, 1..8 = Gears)
+  var GEAR_MAX_SPEED = [0, 0.28, 0.40, 0.51, 0.62, 0.72, 0.82, 0.90, 0.99];
+  var ENGINE_IDLE_RPM = 4200;
+  var ENGINE_REDLINE_RPM = 14400;
+  var ENGINE_MAX_RPM = 15000;
+
+  // Reusable zero-GC scratch objects for RaceAudio telemetry & top-3 spatialized AI voices
+  var _audioPayload = {
+    speedRatio: 0, rpm: ENGINE_IDLE_RPM, maxRpm: ENGINE_MAX_RPM, gear: 0,
+    throttle: 0, braking: false, offTrackBlend: 0, tyreSlip: 0,
+    raceActive: false, inRaceView: false, countingDown: false, revBlip: 0
+  };
+  var _aiAudioSlots = [
+    { dist: 999, pan: 0, doppler: 1, speedRatio: 0 },
+    { dist: 999, pan: 0, doppler: 1, speedRatio: 0 },
+    { dist: 999, pan: 0, doppler: 1, speedRatio: 0 }
+  ];
+  var _aiAudioOut = [];
 
   // Reusable scratch vectors & objects (zero per-frame GC allocations)
   var _posePt = new THREE.Vector3();
@@ -219,6 +261,10 @@
   function $(id) { return document.getElementById(id); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function lerp(a, b, t) { return a + (b - a) * t; }
+  function lerpAngle(a, b, t) {
+    var diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    return a + diff * t;
+  }
   function shape(v) {
     var dead = 0.08, s = Math.abs(v) < dead ? 0 : (Math.abs(v) - dead) / (1 - dead);
     return Math.sign(v) * s * s * (3 - 2 * s);
@@ -3514,6 +3560,22 @@
         finished: false,
         finishTime: 0,
         steerVisual: 0,
+        steerAngle: 0,
+        maxSteer: STEER_MAX_LOW,
+        headingOffset: 0,
+        yawRate: 0,
+        latVel: 0,
+        slipAngle: 0,
+        latG: 0,
+        understeer: 0,
+        offTrack: false,
+        offTrackBlend: 0,
+        tyreSlip: 0,
+        gear: 0,
+        rpm: ENGINE_IDLE_RPM,
+        shiftCooldown: 0,
+        shiftDipTimer: 0,
+        revBlipTimer: 0,
         drsVisual: 0,
         brakeHeat: 0,
         targetOffset: 0,
@@ -3574,6 +3636,22 @@
       c.defendTimer = 0;
       c.hitCooldown = 0;
       c.steerVisual = 0;
+      c.steerAngle = 0;
+      c.maxSteer = STEER_MAX_LOW;
+      c.headingOffset = 0;
+      c.yawRate = 0;
+      c.latVel = 0;
+      c.slipAngle = 0;
+      c.latG = 0;
+      c.understeer = 0;
+      c.offTrack = false;
+      c.offTrackBlend = 0;
+      c.tyreSlip = 0;
+      c.gear = 0;
+      c.rpm = ENGINE_IDLE_RPM;
+      c.shiftCooldown = 0;
+      c.shiftDipTimer = 0;
+      c.revBlipTimer = 0;
       var pose = carPoseAt(c.u, c.offset);
       c.group.position.set(pose.x, 0, pose.z);
       c.group.rotation.set(0, pose.heading, 0);
@@ -3584,7 +3662,9 @@
       var hx = Math.sin(p.heading), hz = Math.cos(p.heading);
       camPos.set(p.x - hx * 5.5, 2.48, p.z - hz * 5.5);
       camLook.set(p.x + hx * 11.5, 1.02, p.z + hz * 11.5);
+      camHeading = p.heading;
       camBank = 0;
+      camShake = 0;
       camera.fov = 58;
       camera.updateProjectionMatrix();
       camera.position.copy(camPos);
@@ -3605,6 +3685,9 @@
 
     buildActiveTrack(trackId);
     resetCarsToGrid();
+    if (window.RaceAudio && window.RaceAudio.playEngineStartup) {
+      window.RaceAudio.playEngineStartup();
+    }
     buildBoard(); updateHUD(); drawMinimap();
   }
 
@@ -4034,6 +4117,8 @@
       time: $('hud-time'),
       driver: $('hud-driver'),
       gear: $('hud-gear'),
+      rpm: $('hud-rpm'),
+      rpmBar: $('hud-rpm-bar'),
       arc: $('speedo-arc'),
       speedLines: $('speed-lines'),
       joySteer: $('joy-steer'),
@@ -4101,14 +4186,30 @@
     var drvStr = '#' + (player.driver.num || 7) + ' ' + (player.driver.name || 'You');
     if (hudEls.driver && lastHud.drv !== drvStr) { hudEls.driver.textContent = drvStr; lastHud.drv = drvStr; }
 
-    // Speedometer arc & gear readout + gear-shift SFX
-    var gearNum = kmh < 5 ? 0 : Math.min(8, Math.max(1, Math.ceil(speedRatio * 8)));
-    if (state.started && !state.finished && gearNum !== lastGear && gearNum > 0 && lastGear > 0) {
-      if (window.RaceAudio) window.RaceAudio.playGearShift(gearNum > lastGear);
-    }
+    // Speedometer arc, live synchronized 8-speed gear & RPM telemetry readout
+    var gearNum = player.gear !== undefined ? player.gear : (kmh < 5 ? 0 : Math.min(8, Math.max(1, Math.ceil(speedRatio * 8))));
     lastGear = gearNum;
     var gearStr = gearNum === 0 ? 'N' : 'G' + gearNum;
     if (hudEls.gear && lastHud.gear !== gearStr) { hudEls.gear.textContent = gearStr; lastHud.gear = gearStr; }
+
+    var rpmVal = Math.round((player.rpm || ENGINE_IDLE_RPM) / 50) * 50;
+    if (hudEls.rpm && lastHud.rpm !== rpmVal) {
+      hudEls.rpm.textContent = rpmVal.toLocaleString ? rpmVal.toLocaleString('en-US') : String(rpmVal);
+      lastHud.rpm = rpmVal;
+    }
+    if (hudEls.rpmBar) {
+      var rpmPct = Math.round(clamp((rpmVal - 3600) / (ENGINE_MAX_RPM - 3600), 0.04, 1) * 100);
+      if (lastHud.rpmPct !== rpmPct) {
+        hudEls.rpmBar.style.width = rpmPct + '%';
+        lastHud.rpmPct = rpmPct;
+      }
+      var rpmCol = rpmVal >= 13400 ? '#ff3b30' : (rpmVal >= 11200 ? '#f59e0b' : '#22c55e');
+      if (lastHud.rpmCol !== rpmCol) {
+        hudEls.rpmBar.style.backgroundColor = rpmCol;
+        lastHud.rpmCol = rpmCol;
+      }
+    }
+
     if (hudEls.arc) {
       var dashVal = (157 * (1 - speedRatio)).toFixed(1);
       if (lastHud.dash !== dashVal) { hudEls.arc.style.strokeDashoffset = dashVal; lastHud.dash = dashVal; }
@@ -4241,6 +4342,9 @@
     confettiPool.forEach(function (c) { c.life = 0; c.mesh.visible = false; });
 
     resetCarsToGrid();
+    if (window.RaceAudio && window.RaceAudio.playEngineStartup) {
+      window.RaceAudio.playEngineStartup();
+    }
     buildBoard(); updateHUD(); drawMinimap();
 
     var cd = $('countdown'), label = $('countdown-num'), msg = $('race-message'), sl = $('start-lights');
@@ -4351,12 +4455,13 @@
     window.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
   }
 
-  function inputVector() {
-    joy.x = lerp(joy.x, shape(joy.tx), 0.22);
-    joy.y = lerp(joy.y, shape(joy.ty), 0.22);
+  function inputVector(dt) {
+    var jRate = 1 - Math.exp(-15 * (dt || 0.016));
+    joy.x = lerp(joy.x, shape(joy.tx), jRate);
+    joy.y = lerp(joy.y, shape(joy.ty), jRate);
     var x = joy.x, y = joy.y;
-    if (keys['arrowleft'] || keys['a']) x -= 0.9;
-    if (keys['arrowright'] || keys['d']) x += 0.9;
+    if (keys['arrowleft'] || keys['a']) x -= 1.0;
+    if (keys['arrowright'] || keys['d']) x += 1.0;
     if (keys['arrowup'] || keys['w']) y += 0.9;
     if (keys['arrowdown'] || keys['s']) y -= 0.9;
     _inputOut.x = clamp(x, -1, 1);
@@ -4429,6 +4534,14 @@
               var sepLat = Math.min(penLat * 0.48, maxLatStep);
               a.offset = clamp(a.offset + latSign * sepLat, -BARRIER_LIMIT, BARRIER_LIMIT);
               b.offset = clamp(b.offset - latSign * sepLat, -BARRIER_LIMIT, BARRIER_LIMIT);
+              if (a.driver.player) {
+                a.latVel = a.latVel * 0.55 + latSign * 1.4;
+                a.headingOffset *= 0.78;
+              }
+              if (b.driver.player) {
+                b.latVel = b.latVel * 0.55 - latSign * 1.4;
+                b.headingOffset *= 0.78;
+              }
               a.speed *= 0.985;
               b.speed *= 0.985;
             }
@@ -4862,10 +4975,11 @@
 
     if (state.started && !state.finished) state.raceTime += dt;
 
-    var input = inputVector();
+    var input = inputVector(dt);
     var diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.medium;
     var playerBraking = false;
     var playerOffTrack = false;
+    var playerSlipping = false;
 
     cars.forEach(function (c) {
       if (!c.active) return;
@@ -4874,55 +4988,250 @@
       if (!c.finished) {
         if (c.driver.player) {
           c.braking = false;
+          var speedRatioP = clamp(c.speed / TOP_SPEED, 0, 1);
+
+          // 1. Speed-Dependent Smooth Steering (sharp low-speed lock, stable high-speed precision)
+          var maxSteer = lerp(STEER_MAX_LOW, STEER_MAX_HIGH, Math.pow(speedRatioP, 0.70));
+          c.maxSteer = maxSteer;
+          var steerCmd = clamp(input.x, -1, 1);
+          var isReturning = Math.abs(steerCmd) < 0.04;
+          var isCountering = !isReturning && (steerCmd * c.steerAngle < -0.001);
+          var steerRate = isReturning
+            ? lerp(6.5, 11.0, speedRatioP)
+            : lerp(6.8, 4.0, speedRatioP) * (isCountering ? 1.45 : 1.0);
+          c.steerAngle = lerp(c.steerAngle, steerCmd * maxSteer, 1 - Math.exp(-steerRate * dt));
+          if (isReturning && Math.abs(c.steerAngle) < 0.0004) c.steerAngle = 0;
+
           if (state.started) {
             var pStep = dt * 60;
             var accel = input.y > 0 ? input.y * 0.0118 : 0;
             var brake = input.y < 0 ? -input.y * 0.028 * diff.playerBrakeMult : 0;
             playerBraking = input.y < -0.2;
             c.braking = input.y < -0.15;
-            c.speed += (accel - brake - c.speed * 0.0022 - 0.0005) * pStep;
-            if (Math.abs(c.offset) > OFF_TRACK_EDGE) {
-              playerOffTrack = true;
-              c.speed -= diff.playerGrassDrag * pStep;
+
+            // Surface grip transition (smooth drop across kerb onto grass/gravel)
+            var edgeExcess = Math.max(0, Math.abs(c.offset) - OFF_TRACK_EDGE);
+            var offBlend = clamp(edgeExcess / 0.9, 0, 1);
+            playerOffTrack = edgeExcess > 0;
+            c.offTrack = playerOffTrack;
+            c.offTrackBlend = offBlend;
+            var offGrip = diff.playerOffTrackGrip !== undefined ? diff.playerOffTrackGrip : 0.46;
+            var surfaceGrip = lerp(1.0, offGrip, offBlend);
+
+            // Longitudinal acceleration, braking, aerodynamic drag & cornering tire scrub
+            var scrubDrag = (Math.abs(c.slipAngle) * 0.0036 + Math.abs(c.headingOffset) * 0.0014) * speedRatioP;
+            c.speed += (accel - brake - c.speed * 0.0022 - 0.0005 - scrubDrag) * pStep;
+            if (playerOffTrack) {
+              c.speed -= diff.playerGrassDrag * offBlend * pStep;
             }
             c.speed = clamp(c.speed, 0, TOP_SPEED);
-            c.offset += input.x * c.speed * 0.56 * pStep;
+            speedRatioP = clamp(c.speed / TOP_SPEED, 0, 1);
 
-            // Fair centrifugal cornering load in sharp turns when entering at high speed
-            if (diff.playerCentrifugal > 0 && c.speed > 0.25) {
-              var pu0 = ((c.u % 1) + 1) % 1;
-              var pLook = Math.min(0.03, 28 / trackLength);
-              trackCurve.getTangentAt(pu0, aiTanNow);
-              trackCurve.getTangentAt((pu0 + pLook) % 1, aiTanNear);
-              var pTurn = aiTanNow.x * aiTanNear.z - aiTanNow.z * aiTanNear.x;
-              var excessTurn = Math.max(0, Math.abs(pTurn) - 0.10);
-              if (excessTurn > 0) {
-                var sr = c.speed / TOP_SPEED;
-                c.offset -= Math.sign(pTurn) * excessTurn * sr * sr * diff.playerCentrifugal * 1.15 * pStep;
+            // 2. Track Curvature Sampling (signed rad / scene meter; >0 = right bend)
+            var pu0 = ((c.u % 1) + 1) % 1;
+            var dsCurv = 14.0;
+            var duCurv = Math.min(0.02, dsCurv / trackLength);
+            trackCurve.getTangentAt(pu0, aiTanNow);
+            trackCurve.getTangentAt((pu0 + duCurv) % 1, aiTanNear);
+            var sinTurn = aiTanNow.x * aiTanNear.z - aiTanNow.z * aiTanNear.x;
+            var rawKappa = sinTurn / dsCurv;
+            var effKappa = Math.tanh(rawKappa * 18.0) / 18.0;
+
+            // 3. Lightweight Bicycle-Model Steering, Lateral Grip, Understeer & Oversteer
+            var v = c.speed * CAR_SPEED_SCALE;
+            var prevLatVel = c.latVel;
+            var pGrip = diff.playerGrip || 1.04;
+            var pStab = diff.playerStability || 3.4;
+            var pUnder = diff.playerUndersteer !== undefined ? diff.playerUndersteer : 0.62;
+            var pOver = diff.playerOversteer !== undefined ? diff.playerOversteer : 0.52;
+
+            // Downforce increases available tire lateral acceleration with speed^2
+            var baseGripAccel = 28.0 * pGrip * surfaceGrip * (1.0 + 0.45 * speedRatioP * speedRatioP);
+
+            // Ideal bicycle-model yaw rate: omega = (v / L) * tan(steerAngle)
+            var idealYawRate = v > 0.25 ? (v / CAR_WHEELBASE) * Math.tan(c.steerAngle) : 0;
+            var steerLatDemand = Math.abs(v * idealYawRate);
+            var curvLatDemand = Math.abs(v * v * effKappa) * 0.28 * diff.playerCentrifugal;
+            var frontGripLimit = baseGripAccel * (c.braking ? 1.07 : 1.0);
+            var frontLoad = (steerLatDemand + curvLatDemand * 0.5) / Math.max(1.0, frontGripLimit);
+
+            // Controlled front-tire understeer when exceeding grip limit at high speed or off-track
+            var understeerFactor = 1.0;
+            if (frontLoad > 0.85) {
+              var uExcess = frontLoad - 0.85;
+              var sat = 0.85 + uExcess / (1.0 + uExcess * (0.55 + pUnder * 0.95));
+              understeerFactor = sat / frontLoad;
+            }
+            c.understeer = clamp(1.0 - understeerFactor, 0, 1);
+            var effectiveYawRate = idealYawRate * understeerFactor;
+
+            // Controlled rear-tire oversteer under heavy braking while cornering, aggressive throttle, or off-track
+            var brakeLoad = input.y < -0.15 ? clamp(-input.y, 0, 1) : 0;
+            var throttleLoad = input.y > 0.55 ? clamp((input.y - 0.55) / 0.45, 0, 1) : 0;
+            var steerNorm = clamp(Math.abs(c.steerAngle) / Math.max(0.08, maxSteer), 0, 1);
+            var rearGripFactor = 1.0 - brakeLoad * (0.30 * steerNorm) - throttleLoad * (0.16 * steerNorm);
+            if (playerOffTrack) rearGripFactor *= 0.82;
+            var rearGripLimit = baseGripAccel * Math.max(0.45, rearGripFactor);
+            var rearDemand = Math.abs(v * effectiveYawRate) + curvLatDemand * 1.15;
+            var rearExcess = Math.max(0, rearDemand / Math.max(1.0, rearGripLimit) - 0.86);
+
+            // Extra trail-braking rotation kick when braking hard while actively turning at speed
+            var trailBrakeKick = (brakeLoad > 0.15 && steerNorm > 0.25 && speedRatioP > 0.28)
+              ? brakeLoad * steerNorm * speedRatioP * 0.48
+              : 0;
+            var turnDir = Math.abs(c.steerAngle) > 0.012 ? Math.sign(c.steerAngle) : Math.sign(c.yawRate || effKappa || 0);
+            var targetSlip = 0;
+            if (v > 7.5 && (rearExcess > 0 || trailBrakeKick > 0) && turnDir !== 0) {
+              targetSlip = turnDir * clamp((rearExcess * 0.24 + trailBrakeKick * 0.22) * pOver, 0, 0.26);
+            }
+            // Counter-steering smoothly catches and settles rear oversteer
+            var slipRecovery = (Math.abs(targetSlip) > Math.abs(c.slipAngle))
+              ? 5.2
+              : (4.8 + pStab * 0.95 + (isCountering ? 4.0 : 0));
+            c.slipAngle = lerp(c.slipAngle, targetSlip, 1 - Math.exp(-slipRecovery * dt));
+            if (Math.abs(c.slipAngle) < 0.0005 && targetSlip === 0) c.slipAngle = 0;
+            playerSlipping = (Math.abs(c.slipAngle) > 0.06 || c.understeer > 0.42) && c.speed > 0.26;
+
+            // Rotational inertia on yaw rate
+            var targetYaw = clamp(effectiveYawRate + c.slipAngle * 1.05 * speedRatioP, -2.2, 2.2);
+            c.yawRate = lerp(c.yawRate, targetYaw, 1 - Math.exp(-11.0 * dt));
+
+            // Integrate track-relative car heading angle (radians, >0 = angled right)
+            if (v > 0.25) {
+              var headingDamp = isReturning
+                ? (3.4 + pStab * 1.15) * (0.55 + 0.45 * speedRatioP)
+                : lerp(3.2, 4.7, speedRatioP) * (0.76 + 0.12 * pStab);
+              if (playerOffTrack) headingDamp *= 0.68;
+
+              c.headingOffset += (c.yawRate - headingDamp * c.headingOffset) * dt;
+
+              // Subtle Easy-mode edge-recovery steering assistance when player is not steering
+              if (diff.playerSteerAssist > 0 && isReturning && Math.abs(c.offset) > 4.2) {
+                var assistHeading = -Math.sign(c.offset) * clamp((Math.abs(c.offset) - 4.2) * 0.045, 0, 0.16);
+                c.headingOffset = lerp(c.headingOffset, assistHeading, 1 - Math.exp(-diff.playerSteerAssist * 6.0 * dt));
               }
+              c.headingOffset = clamp(c.headingOffset, -0.45, 0.45);
+            } else {
+              c.yawRate = lerp(c.yawRate, 0, 1 - Math.exp(-10.0 * dt));
+              c.headingOffset = lerp(c.headingOffset, 0, 1 - Math.exp(-6.5 * dt));
+              c.slipAngle = lerp(c.slipAngle, 0, 1 - Math.exp(-8.0 * dt));
             }
 
-            // Gentle centering assist on Easy when player is near track edge without steering
-            if (diff.playerSteerAssist > 0 && Math.abs(input.x) < 0.1 && Math.abs(c.offset) > 3.5) {
-              c.offset = lerp(c.offset, Math.sign(c.offset) * 3.2, diff.playerSteerAssist * dt * 2.5);
-            }
+            // Centrifugal outward push when cornering speed exceeds tire lateral hold threshold
+            var centrifugalAccel = effKappa * v * v * 0.22 * diff.playerCentrifugal;
+            var gripHold = baseGripAccel * 0.36;
+            var excessCentrifugal = Math.max(0, Math.abs(centrifugalAccel) - gripHold);
+            var centrifugalLatPush = -Math.sign(centrifugalAccel) * excessCentrifugal * 0.65;
+
+            // 4. Heading-Driven Motion + Lateral Tire Grip & Inertia
+            var targetLatVel = v * Math.sin(c.headingOffset) + centrifugalLatPush;
+            var slipGripLoss = 1.0 / (1.0 + Math.abs(c.slipAngle) * 2.8);
+            var latGripRate = lerp(10.5, 7.8, speedRatioP) * pGrip * surfaceGrip * slipGripLoss;
+            c.latVel = lerp(c.latVel, targetLatVel, 1 - Math.exp(-latGripRate * dt));
+            c.offset += c.latVel * dt;
+
+            // Smoothed lateral G-force telemetry for body roll & camera banking
+            var rawLatAccel = (c.latVel - prevLatVel) / Math.max(0.008, dt) + v * c.yawRate * 0.35;
+            c.latG = lerp(c.latG, clamp(rawLatAccel, -42, 42), 1 - Math.exp(-9.5 * dt));
+
+            // Advance along spline using longitudinal component of heading vector
+            var vLong = v * Math.cos(c.headingOffset) * (1.0 - Math.abs(c.slipAngle) * 0.28);
+            c.u += (vLong * dt) / trackLength;
+
+            // Barrier contact: clamp, absorb lateral momentum, align nose along wall
             if (Math.abs(c.offset) >= BARRIER_LIMIT) {
-              c.offset = clamp(c.offset, -BARRIER_LIMIT, BARRIER_LIMIT);
-              if (c.speed > 0.14) {
-                c.speed *= 0.9;
-                camShake = Math.min(0.22, camShake + 0.13);
+              var wallSign = Math.sign(c.offset);
+              c.offset = wallSign * BARRIER_LIMIT;
+              var impactLat = Math.abs(c.latVel);
+              if (c.latVel * wallSign > 0) c.latVel = -wallSign * Math.min(2.2, impactLat * 0.22);
+              if (c.headingOffset * wallSign > 0) c.headingOffset *= 0.35;
+              c.slipAngle *= 0.4;
+              if (c.speed > 0.14 && impactLat > 1.2) {
+                c.speed *= 0.92;
+                camShake = Math.min(0.16, camShake + 0.08 + Math.min(0.06, impactLat * 0.008));
                 spawnSparks(c.group.position.x, 0.42, c.group.position.z, 10);
                 if (window.RaceAudio) window.RaceAudio.playCollision(0.45);
               }
             }
           } else {
             c.speed = 0;
+            c.yawRate = 0;
+            c.latVel = 0;
+            c.headingOffset = 0;
+            c.slipAngle = 0;
+            c.latG = 0;
+            c.understeer = 0;
+            c.offTrack = false;
+            c.offTrackBlend = 0;
+            c.tyreSlip = 0;
+          }
+
+          // 5. Realistic Automatic 8-Speed Gearbox & Live RPM Simulation
+          var thrP = Math.max(0, input.y);
+          var brkP = Math.max(0, -input.y);
+          if (c.shiftCooldown > 0) c.shiftCooldown = Math.max(0, c.shiftCooldown - dt);
+          if (c.shiftDipTimer > 0) c.shiftDipTimer = Math.max(0, c.shiftDipTimer - dt);
+          if (c.revBlipTimer > 0) c.revBlipTimer = Math.max(0, c.revBlipTimer - dt);
+
+          if (state.started && !c.finished) {
+            if (c.gear === 0) c.gear = 1;
+            var gearCap = GEAR_MAX_SPEED[c.gear] || TOP_SPEED;
+            var wheelRpm = ENGINE_IDLE_RPM + (c.speed / gearCap) * (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM);
+
+            // Hysteresis upshift & downshift thresholds synchronized with speed, throttle & braking
+            var upThreshold = 13650 + thrP * 600;
+            var downThreshold = brkP > 0.25 ? 10550 : 9250;
+
+            if (c.gear < 8 && wheelRpm >= upThreshold && c.shiftCooldown <= 0 && c.speed > 0.14) {
+              c.gear++;
+              c.shiftCooldown = 0.14;
+              c.shiftDipTimer = 0.088;
+              c.revBlipTimer = 0;
+              if (window.RaceAudio && window.RaceAudio.playGearShift) {
+                window.RaceAudio.playGearShift(true, clamp((c.rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0.2, 1));
+              }
+            } else if (c.gear > 1 && wheelRpm <= downThreshold && c.shiftCooldown <= 0) {
+              c.gear--;
+              c.shiftCooldown = 0.13;
+              c.revBlipTimer = 0.13;
+              c.shiftDipTimer = 0;
+              if (window.RaceAudio && window.RaceAudio.playGearShift) {
+                window.RaceAudio.playGearShift(false, clamp((c.rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0.2, 1));
+              }
+            }
+
+            // Recompute target RPM for active gear + upshift drop + downshift throttle blip + launch slip
+            var activeCap = GEAR_MAX_SPEED[c.gear] || TOP_SPEED;
+            var targetRpm = ENGINE_IDLE_RPM + (c.speed / activeCap) * (ENGINE_REDLINE_RPM - ENGINE_IDLE_RPM);
+            if (c.gear === 1 && c.speed < 0.12 && thrP > 0.1) {
+              targetRpm += thrP * (1.0 - c.speed / 0.12) * 3200; // launch clutch slip flare
+            }
+            if (c.offTrack && thrP > 0.35) targetRpm += 650 * thrP;
+            if (c.shiftDipTimer > 0) targetRpm -= 950 * (c.shiftDipTimer / 0.088);
+            if (c.revBlipTimer > 0) targetRpm += 1750 * Math.sin((c.revBlipTimer / 0.13) * Math.PI);
+            targetRpm = clamp(targetRpm, ENGINE_IDLE_RPM, ENGINE_MAX_RPM);
+
+            var rpmRate = c.revBlipTimer > 0 ? 28.0 : (c.shiftDipTimer > 0 ? 22.0 : (thrP > 0.1 ? 15.0 : 9.5));
+            c.rpm = lerp(c.rpm || ENGINE_IDLE_RPM, targetRpm, 1 - Math.exp(-rpmRate * dt));
+
+            // Combined tyre slip intensity for realistic cornering & heavy-braking tyre squeal
+            var brakeSlip = (brkP > 0.18 && speedRatioP > 0.18) ? brkP * clamp((speedRatioP - 0.14) * 1.15, 0, 1) * 0.85 : 0;
+            var cornerSlip = (speedRatioP > 0.22)
+              ? clamp(Math.abs(c.slipAngle) * 3.8 + c.understeer * 0.65 + Math.max(0, Math.abs(c.latG) - 16) * 0.025, 0, 1)
+              : 0;
+            c.tyreSlip = clamp(Math.max(brakeSlip, cornerSlip) * (1.0 - c.offTrackBlend * 0.55), 0, 1);
+          } else {
+            // Grid Neutral idle with interactive countdown revving
+            c.gear = 0;
+            var gridTargetRpm = state.countingDown ? (ENGINE_IDLE_RPM + thrP * 7600) : ENGINE_IDLE_RPM;
+            c.rpm = lerp(c.rpm || ENGINE_IDLE_RPM, gridTargetRpm, 1 - Math.exp(-10.0 * dt));
+            c.tyreSlip = 0;
           }
         } else {
           updateAICar(c, diff, dt);
+          c.u += (c.speed * dt * 60) / trackLength * 60 * 0.016;
         }
 
-        c.u += (c.speed * dt * 60) / trackLength * 60 * 0.016;
         if (c.u >= 1) {
           c.u -= 1;
           c.lap++;
@@ -4937,41 +5246,62 @@
         }
       } else {
         // Gentle coast-down after crossing the finish line
-        c.speed = lerp(c.speed, 0, 0.03);
-        c.u = (c.u + (c.speed * dt * 60) / trackLength * 60 * 0.016) % 1;
+        c.speed = lerp(c.speed, 0, 1 - Math.exp(-2.2 * dt));
+        if (c.driver.player) {
+          c.steerAngle = lerp(c.steerAngle, 0, 1 - Math.exp(-6.0 * dt));
+          c.headingOffset = lerp(c.headingOffset, 0, 1 - Math.exp(-4.5 * dt));
+          c.slipAngle = lerp(c.slipAngle, 0, 1 - Math.exp(-5.0 * dt));
+          c.latVel = lerp(c.latVel, 0, 1 - Math.exp(-5.0 * dt));
+          c.latG = lerp(c.latG, 0, 1 - Math.exp(-5.0 * dt));
+          c.rpm = lerp(c.rpm || ENGINE_IDLE_RPM, ENGINE_IDLE_RPM, 1 - Math.exp(-3.5 * dt));
+          c.tyreSlip = 0;
+          if (c.speed < 0.04) c.gear = 0;
+        }
+        c.u = (c.u + (c.speed * CAR_SPEED_SCALE * dt) / trackLength) % 1;
       }
 
       var pose = carPoseAt(c.u, c.offset);
       c.group.position.set(pose.x, 0, pose.z);
 
-      var targetSteer = c.driver.player
-        ? input.x * 0.32
-        : clamp((c.targetOffset - c.offset) * 0.08, -0.22, 0.22);
-      c.steerVisual = lerp(c.steerVisual, targetSteer, 0.18);
+      var wheelSteer;
+      if (c.driver.player) {
+        c.steerVisual = c.steerAngle;
+        wheelSteer = c.steerAngle;
+        // Chassis rotates cleanly with bicycle-model heading + visible oversteer tail slip
+        c.group.rotation.y = pose.heading - c.headingOffset - c.slipAngle * 0.72;
+        // Subtle stiff-suspension F1 body roll driven by smoothed lateral G-force
+        var targetRoll = clamp(c.latG * 0.0018, -0.052, 0.052);
+        c.group.rotation.z = lerp(c.group.rotation.z, targetRoll, 1 - Math.exp(-10.0 * dt));
+      } else {
+        var targetSteer = clamp((c.targetOffset - c.offset) * 0.08, -0.22, 0.22);
+        c.steerVisual = lerp(c.steerVisual, targetSteer, 1 - Math.exp(-11.0 * dt));
+        wheelSteer = c.steerVisual;
+        // Nose (+Z) points along track tangent (pose.heading); turning right decreases rotation.y
+        c.group.rotation.y = pose.heading - c.steerVisual;
+        c.group.rotation.z = c.steerVisual * 0.16;
+      }
 
-      // Nose (+Z) points along track tangent (pose.heading); turning right decreases rotation.y
-      c.group.rotation.y = pose.heading - c.steerVisual;
-      c.group.rotation.z = c.steerVisual * 0.16; // crisp cornering body roll
       var accelPitch = clamp((c.speed - prevSpeed) * -4.0, -0.048, 0.055);
-      c.group.rotation.x = lerp(c.group.rotation.x, accelPitch, 0.22); // accel squat / brake dive
+      c.group.rotation.x = lerp(c.group.rotation.x, accelPitch, 1 - Math.exp(-12.0 * dt)); // accel squat / brake dive
 
       // Radius-accurate wheel rotation, Ackermann front steering & rotating cockpit steering wheel
-      var distStep = c.speed * dt * 57.6;
+      var distStep = c.speed * dt * CAR_SPEED_SCALE;
       for (var w = 0; w < c.wheelSpins.length; w++) {
         var wr = c.wheelSpins[w].userData.radius || 0.36;
         c.wheelSpins[w].rotation.x += distStep / wr;
       }
       for (var s = 0; s < c.steeringPivots.length; s++) {
-        var isLeft = (s === 0);
-        var ackermann = (isLeft && c.steerVisual < 0) || (!isLeft && c.steerVisual > 0) ? 1.24 : 1.08;
-        c.steeringPivots[s].rotation.y = -c.steerVisual * ackermann;
+        var isRight = (s === 0); // x = -0.76 is right front wheel in +Z forward local frame
+        var ackermann = (isRight && wheelSteer > 0) || (!isRight && wheelSteer < 0) ? 1.16 : 0.96;
+        c.steeringPivots[s].rotation.y = -clamp(wheelSteer * ackermann, -0.54, 0.54);
       }
       if (c.steerWheelPivot) {
-        c.steerWheelPivot.rotation.z = c.steerVisual * 2.4;
+        c.steerWheelPivot.rotation.z = clamp(wheelSteer * 2.6, -1.15, 1.15);
       }
 
-      // Active rear-wing DRS flap opens on high-speed straights and snaps shut on braking
-      var targetDrs = (!c.braking && c.speed > TOP_SPEED * 0.78 && Math.abs(c.steerVisual) < 0.12) ? 1.0 : 0.0;
+      // Active rear-wing DRS flap opens on high-speed straights and snaps shut on braking or cornering
+      var drsSteerAbs = c.driver.player ? Math.abs(c.steerAngle) : Math.abs(c.steerVisual);
+      var targetDrs = (!c.braking && c.speed > TOP_SPEED * 0.78 && drsSteerAbs < 0.095) ? 1.0 : 0.0;
       c.drsVisual = lerp(c.drsVisual || 0, targetDrs, 1 - Math.exp(-10 * dt));
       if (c.drsFlapPivot) {
         c.drsFlapPivot.rotation.x = -c.drsVisual * 0.36;
@@ -5001,7 +5331,7 @@
       var dustInterval = state.quality === 'low' ? 0.095 : (state.quality === 'medium' ? 0.055 : 0.042);
 
       smokeTimer += dt;
-      if (playerBraking && player.speed > 0.14 && smokeTimer > smokeInterval) {
+      if ((playerBraking || playerSlipping) && player.speed > 0.14 && smokeTimer > smokeInterval) {
         smokeTimer = 0;
         [-0.72, 0.72].forEach(function (side) {
           spawnPuff(
@@ -5117,20 +5447,84 @@
 
     updateParticles(dt);
 
-    // Web Audio continuous update
+    // Web Audio continuous update (synchronized with physics, gearbox RPM, tyre slip & spatialized AI cars)
     if (window.RaceAudio && player) {
       window.RaceAudio.setCrowdLevel(crowdLevel);
-      window.RaceAudio.update(
-        player.speed / TOP_SPEED,
-        playerBraking,
-        playerOffTrack,
-        state.started && !state.finished,
-        state.inRaceView,
-        input.y
-      );
+      _audioPayload.speedRatio    = clamp(player.speed / TOP_SPEED, 0, 1.1);
+      _audioPayload.rpm           = player.rpm || ENGINE_IDLE_RPM;
+      _audioPayload.maxRpm        = ENGINE_MAX_RPM;
+      _audioPayload.gear          = player.gear || 0;
+      _audioPayload.throttle      = Math.max(0, input.y);
+      _audioPayload.braking       = playerBraking;
+      _audioPayload.offTrackBlend = player.offTrackBlend || 0;
+      _audioPayload.tyreSlip      = player.tyreSlip || 0;
+      _audioPayload.raceActive    = state.started && !state.finished;
+      _audioPayload.inRaceView    = state.inRaceView;
+      _audioPayload.countingDown  = state.countingDown;
+      _audioPayload.revBlip       = player.revBlipTimer > 0 ? (player.revBlipTimer / 0.13) : 0;
+      window.RaceAudio.update(_audioPayload);
+
+      // Spatialized AI opponent audio: top-3 closest active AI cars within 120 m (Stereo Pan + Doppler)
+      if (window.RaceAudio.updateAIOpponents) {
+        _aiAudioOut.length = 0;
+        if (state.inRaceView && state.started && !state.finished) {
+          var pX = player.group.position.x, pZ = player.group.position.z;
+          var pPoseA = carPoseAt(player.u, player.offset);
+          var vPx = Math.sin(pPoseA.heading) * player.speed * CAR_SPEED_SCALE;
+          var vPz = Math.cos(pPoseA.heading) * player.speed * CAR_SPEED_SCALE;
+          // Camera/listener right vector: F x Up = (-cos(camHeading), 0, sin(camHeading))
+          var rX = -Math.cos(camHeading), rZ = Math.sin(camHeading);
+          var listA = activeCars();
+          var slotCount = 0;
+
+          for (var ai = 0; ai < listA.length; ai++) {
+            var ac = listA[ai];
+            if (ac.driver.player || ac.finished) continue;
+            var adx = ac.group.position.x - pX;
+            var adz = ac.group.position.z - pZ;
+            var distSq = adx * adx + adz * adz;
+            if (distSq > 14400) continue; // > 120 m cutoff
+            var adist = Math.sqrt(distSq) || 0.1;
+
+            // Maintain sorted top-3 nearest slots with zero allocations
+            var insertAt = -1;
+            if (slotCount < 3) {
+              insertAt = slotCount++;
+            } else if (adist < _aiAudioSlots[2].dist) {
+              insertAt = 2;
+            }
+            if (insertAt >= 0) {
+              var aPose = carPoseAt(ac.u, ac.offset, _poseOutB);
+              var vAx = Math.sin(aPose.heading) * ac.speed * CAR_SPEED_SCALE;
+              var vAz = Math.cos(aPose.heading) * ac.speed * CAR_SPEED_SCALE;
+              var ux = adx / adist, uz = adz / adist;
+              // Closing speed > 0 when approaching listener -> Doppler > 1 (pitch UP)
+              var closing = (vPx - vAx) * ux + (vPz - vAz) * uz;
+              var doppler = clamp(343.0 / Math.max(120.0, 343.0 - closing * 1.45), 0.72, 1.38);
+              var pan = clamp((adx * rX + adz * rZ) / (adist + 6.5), -0.92, 0.92);
+
+              var slot = _aiAudioSlots[insertAt];
+              slot.dist = adist;
+              slot.pan = pan;
+              slot.doppler = doppler;
+              slot.speedRatio = clamp(ac.speed / TOP_SPEED, 0, 1.05);
+
+              // Bubble into distance order (at most 2 swaps)
+              while (insertAt > 0 && _aiAudioSlots[insertAt].dist < _aiAudioSlots[insertAt - 1].dist) {
+                var tmp = _aiAudioSlots[insertAt - 1];
+                _aiAudioSlots[insertAt - 1] = _aiAudioSlots[insertAt];
+                _aiAudioSlots[insertAt] = tmp;
+                insertAt--;
+              }
+            }
+          }
+          for (var si = 0; si < slotCount; si++) _aiAudioOut.push(_aiAudioSlots[si]);
+        }
+        window.RaceAudio.updateAIOpponents(_aiAudioOut);
+      }
     }
 
-    // Closer, smoother racing camera with speed FOV & subtle cornering tilt
+    // Closer, smoother racing camera with smoothed cornering heading, speed FOV & lateral-G tilt
     var speedRatio = player ? clamp(player.speed / TOP_SPEED, 0, 1) : 0;
     if (player) {
       var pose = carPoseAt(player.u, player.offset);
@@ -5144,34 +5538,44 @@
         var ang = lerp(Math.PI * 0.65, 0, sweepT * sweepT * (3 - 2 * sweepT));
         var dist = lerp(13.5, 5.5, sweepT);
         var rx = Math.sin(pose.heading + ang), rz = Math.cos(pose.heading + ang);
+        camHeading = lerpAngle(camHeading, pose.heading, 1 - Math.exp(-8.0 * dt));
         _desiredPos.set(pose.x - rx * dist, lerp(4.8, 2.48, sweepT), pose.z - rz * dist);
         _desiredLook.set(pose.x + fhx * lerp(4, 11.5, sweepT), lerp(1.75, 1.02, sweepT), pose.z + fhz * lerp(4, 11.5, sweepT));
         desiredFov = lerp(54, 58, sweepT);
       } else if (state.cameraMode === 'cockpit') {
-        _desiredPos.set(pose.x + fhx * 0.25, 1.22, pose.z + fhz * 0.25);
-        _desiredLook.set(pose.x + fhx * 16, 1.05, pose.z + fhz * 16);
+        var cockpitHeading = pose.heading - player.headingOffset * 0.85 - player.slipAngle * 0.35;
+        camHeading = lerpAngle(camHeading, cockpitHeading, 1 - Math.exp(-14.0 * dt));
+        var ckx = Math.sin(camHeading), ckz = Math.cos(camHeading);
+        _desiredPos.set(pose.x + ckx * 0.25, 1.22, pose.z + ckz * 0.25);
+        _desiredLook.set(pose.x + ckx * 16, 1.05, pose.z + ckz * 16);
         desiredFov = 74 + speedRatio * 10;
-        targetBank = player.steerVisual * 0.08;
+        targetBank = clamp(player.latG * 0.0018, -0.055, 0.055);
       } else if (state.cameraMode === 'orbit') {
         var ot = state.raceTime * 0.22;
+        camHeading = pose.heading;
         _desiredPos.set(pose.x + Math.cos(ot) * 20, 11.5, pose.z + Math.sin(ot) * 20);
         _desiredLook.set(pose.x, 0.9, pose.z);
         desiredFov = 60;
       } else {
-        // Closer (~25%), lower & tighter chase camera: prominent F1 car + clear forward road visibility
+        // Closer (~25%), lower & smooth corner-tracking chase camera
+        var targetCamHeading = pose.heading - player.headingOffset * 0.36;
+        camHeading = lerpAngle(camHeading, targetCamHeading, 1 - Math.exp(-7.6 * dt));
+        var chx = Math.sin(camHeading), chz = Math.cos(camHeading);
+        var lookHeading = lerpAngle(camHeading, pose.heading - player.headingOffset * 0.52, 0.55);
+        var lhx = Math.sin(lookHeading), lhz = Math.cos(lookHeading);
         var chaseDist = 5.5 - speedRatio * 0.45;
         var chaseH = 2.48 - speedRatio * 0.14;
-        _desiredPos.set(pose.x - fhx * chaseDist, chaseH, pose.z - fhz * chaseDist);
-        _desiredLook.set(pose.x + fhx * 11.5, 1.02, pose.z + fhz * 11.5);
+        _desiredPos.set(pose.x - chx * chaseDist, chaseH, pose.z - chz * chaseDist);
+        _desiredLook.set(pose.x + lhx * 11.5, 1.02, pose.z + lhz * 11.5);
         desiredFov = 58 + speedRatio * 8;
-        targetBank = player.steerVisual * 0.11;
+        targetBank = clamp(player.latG * 0.0022, -0.068, 0.068);
       }
 
-      var posRate = state.countingDown ? 8.5 : (state.cameraMode === 'cockpit' ? 18.0 : 12.2);
-      var lookRate = state.countingDown ? 9.5 : (state.cameraMode === 'cockpit' ? 20.0 : 14.5);
+      var posRate = state.countingDown ? 8.5 : (state.cameraMode === 'cockpit' ? 18.0 : 11.8);
+      var lookRate = state.countingDown ? 9.5 : (state.cameraMode === 'cockpit' ? 20.0 : 13.5);
       camPos.lerp(_desiredPos, 1 - Math.exp(-posRate * dt));
       camLook.lerp(_desiredLook, 1 - Math.exp(-lookRate * dt));
-      camBank = lerp(camBank, targetBank, 1 - Math.exp(-9.0 * dt));
+      camBank = lerp(camBank, targetBank, 1 - Math.exp(-7.2 * dt));
 
       if (Math.abs(desiredFov - camera.fov) > 0.01) {
         camera.fov = lerp(camera.fov, desiredFov, 1 - Math.exp(-6.0 * dt));
@@ -5179,11 +5583,15 @@
       }
 
       camera.position.copy(camPos);
-      if (camShake > 0.004) {
-        camera.position.x += (Math.random() - 0.5) * camShake;
-        camera.position.y += (Math.random() - 0.5) * camShake * 0.55;
-        camera.position.z += (Math.random() - 0.5) * camShake;
-        camShake = lerp(camShake, 0, 1 - Math.exp(-12 * dt));
+      if (camShake > 0.003) {
+        camShakePhase += dt * 44.0;
+        var sx = Math.sin(camShakePhase) * camShake * 0.55;
+        var sy = Math.cos(camShakePhase * 1.37) * camShake * 0.32;
+        var sz = Math.sin(camShakePhase * 0.83 + 1.1) * camShake * 0.55;
+        camera.position.x += sx;
+        camera.position.y += sy;
+        camera.position.z += sz;
+        camShake = lerp(camShake, 0, 1 - Math.exp(-14.0 * dt));
       } else {
         camShake = 0;
       }
@@ -5379,6 +5787,32 @@
       syncFullscreenUI: syncFullscreenUI,
       onFullscreenChange: onFullscreenChange,
       onResize: onResize,
+      getVehicleTelemetry: function () {
+        if (!player) return null;
+        return {
+          speed: +player.speed.toFixed(4),
+          speedKmh: Math.round(player.speed * 3.6 * 102),
+          gear: player.gear || 0,
+          rpm: Math.round(player.rpm || ENGINE_IDLE_RPM),
+          tyreSlip: +(player.tyreSlip || 0).toFixed(3),
+          offTrackBlend: +(player.offTrackBlend || 0).toFixed(3),
+          steerAngle: +player.steerAngle.toFixed(4),
+          maxSteer: +player.maxSteer.toFixed(4),
+          headingOffset: +player.headingOffset.toFixed(4),
+          yawRate: +player.yawRate.toFixed(4),
+          latVel: +player.latVel.toFixed(3),
+          slipAngle: +player.slipAngle.toFixed(4),
+          latG: +player.latG.toFixed(2),
+          understeer: +player.understeer.toFixed(3),
+          offset: +player.offset.toFixed(3),
+          offTrack: !!player.offTrack,
+          braking: !!player.braking,
+          wheelRotY: player.steeringPivots && player.steeringPivots[0] ? +player.steeringPivots[0].rotation.y.toFixed(4) : 0,
+          camHeading: +camHeading.toFixed(4),
+          camBank: +camBank.toFixed(4),
+          difficulty: state.difficulty
+        };
+      },
       getPerfStats: function () {
         return {
           fps: state.fps,
